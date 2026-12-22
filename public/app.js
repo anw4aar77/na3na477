@@ -33,43 +33,20 @@
     ? h('img', { class: `coin ${cls}`, src: `https://cdn.discordapp.com/emojis/${overview.coinEmojiId}.png?size=64`, alt: 'GDN' })
     : null;
   const avatar = (url, name) => h('img', { class: 'avatar', src: url, alt: '', width: 42, height: 42, loading: 'lazy' });
+  function ago(ts) {
+    const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m} minute${m === 1 ? '' : 's'} ago`;
+    const hrs = Math.round(m / 60);
+    return hrs < 48 ? `${hrs} hour${hrs === 1 ? '' : 's'} ago` : `${Math.round(hrs / 24)} days ago`;
+  }
   const loading = () => h('p', { class: 'empty' }, 'Loading…');
   const failed = (what) => h('p', { class: 'empty warn' }, `Could not load ${what}. Refresh the page to try again.`);
 
   async function api(path) {
     const res = await fetch(`/api/${path}`, { credentials: 'same-origin' });
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      throw new Error(j.error || String(res.status));
-    }
+    if (!res.ok) throw new Error(String(res.status));
     return res.json();
-  }
-  async function post(path, body) {
-    const res = await fetch(`/api/${path}`, {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error || 'Something went wrong. Try again.');
-    return j;
-  }
-
-  let timers = [];
-  const every = (fn, ms) => { const t = setInterval(fn, ms); timers.push(t); return t; };
-  function toast(text, bad) {
-    const el = h('div', { class: `toast ${bad ? 'bad' : ''}`, role: 'status' }, text);
-    document.body.append(el);
-    setTimeout(() => el.remove(), 4500);
-  }
-  function clock(ms) {
-    const s = Math.max(0, Math.ceil(ms / 1000));
-    const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-    const p = (n) => String(n).padStart(2, '0');
-    return d ? `${d}d ${p(hh)}:${p(m)}:${p(sec)}` : `${p(hh)}:${p(m)}:${p(sec)}`;
-  }
-  function loginPrompt(root, text) {
-    root.append(h('p', { class: 'sub' }, text),
-      session.loginEnabled ? h('a', { class: 'btn', href: '/auth/login' }, 'Log in with Discord') : h('p', { class: 'warn' }, 'Login is not set up yet. The server owner needs to add CLIENT_SECRET to the bot settings.'));
   }
 
   function rich(text) {
@@ -120,7 +97,7 @@
     const rows = [
       ['Members', num(s.members)], ['Verified sellers', num(s.sellers)], ['Staff', num(s.staff)], ['Mediators', num(s.mediators)],
       ['Deals completed', num(s.deals)], ['Deals this week', num(s.dealsThisWeek)], ['Feedback posted', num(s.feedbacks)],
-      ['Scammers listed', num(s.scammers)], ['Private stores active', num(s.activeStores)]
+      ['Scammers listed', num(s.scammers)], ['Private stores active', num(s.activeStores)], ['Mediator deals', num(s.mediatorDeals)]
     ];
     const supply = h('li', {}, h('span', { class: 'label' }, 'GDN in circulation'), h('span', { class: 'val' }, coin(), num(s.gdnSupply)));
 
@@ -132,13 +109,11 @@
       h('h1', { class: 'hero' }, 'Check before you pay.'),
       h('p', { class: 'lede' }, `${o.name} keeps a public list of scammers. Look up any Discord ID before you send credits.`),
       form, result,
-      h('h2', {}, 'Earn free GDN'),
-      h('p', { class: 'sub' }, 'Log in with Discord, claim a daily and weekly reward, finish sponsored tasks and try your luck on the spin.'),
-      h('p', {}, h('a', { class: 'btn', href: '#/earn' }, 'Start earning'), ' ', h('a', { class: 'btn ghost', href: '#/spin' }, 'Spin the wheel')),
       h('h2', {}, 'The server in numbers'),
       h('ul', { class: 'ledger' }, rows.map(([l, v]) => h('li', {}, h('span', { class: 'label' }, l), h('span', { class: 'val' }, v))), supply),
       h('h2', {}, 'Applications'), apps,
-      o.inviteUrl ? h('p', { style: { marginTop: '32px' } }, h('a', { class: 'btn', href: o.inviteUrl }, 'Join the Discord server')) : null
+      o.generatedAt ? h('p', { class: 'meta', style: { marginTop: '28px' } }, `Server data refreshed ${ago(o.generatedAt)}.`) : null,
+      h('p', { style: { marginTop: '32px' } }, h('a', { class: 'btn', href: '#/rewards' }, 'Claim free GDN'), ' ', o.inviteUrl ? h('a', { class: 'btn ghost', href: o.inviteUrl }, 'Join the Discord server') : null)
     );
   }
 
@@ -257,248 +232,23 @@
     body.replaceChildren(h('div', { class: 'cols' }, h('section', {}, h('h2', {}, 'Completed deals'), deals), h('section', {}, h('h2', {}, 'Feedback'), fb)));
   }
 
-  // ---------- earn ----------
-  async function earn(root) {
-    root.append(h('h1', { class: 'page' }, 'Earn GDN'), h('p', { class: 'sub' }, 'Claim your daily and weekly rewards, and finish sponsored tasks to collect more GDN. Spend them on the spin or send them to friends.'));
-    if (!session.user) { loginPrompt(root, 'Log in with Discord to claim your rewards.'); return; }
-    const body = h('div', {}, loading());
-    root.append(body);
-
-    const load = async () => {
-      let st;
-      try { st = await api('earn'); } catch (e) { body.replaceChildren(h('p', { class: 'empty warn' }, /^\d+$/.test(e.message) ? 'Could not load your rewards. Refresh the page.' : e.message)); return; }
-      draw(st);
-    };
-
-    function claimCard({ title, desc, amountText, readyAt, onClaim, extra }) {
-      const btn = h('button', { type: 'button' }, 'Claim');
-      const status = h('div', { class: 'meta' });
-      const tick = () => {
-        const left = readyAt - Date.now();
-        if (left > 0) { btn.disabled = true; btn.textContent = clock(left); status.textContent = 'Come back when the timer ends.'; }
-        else { btn.disabled = false; btn.textContent = 'Claim'; status.textContent = 'Ready to claim.'; }
-      };
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try { const r = await onClaim(); toast(`+${num(r.amount)} GDN added to your wallet`); await load(); }
-        catch (e) { toast(e.message, true); await load(); }
-      });
-      tick();
-      every(tick, 1000);
-      return h('div', { class: 'card' }, h('h3', {}, title), h('p', { class: 'meta' }, desc),
-        h('div', { class: 'amount' }, coin(), amountText), extra || null, h('div', { class: 'card-foot' }, btn, status));
-    }
-
-    function taskCard(t) {
-      const btn = h('button', { type: 'button' }, `Start (+${num(t.reward)} GDN)`);
-      const status = h('div', { class: 'meta' }, `Opens ${t.host}. Stay on the page for ${t.seconds} seconds, then come back and claim.`);
-      const foot = h('div', { class: 'card-foot' }, btn, status);
-      let phase = 'idle';
-      if (t.done) { btn.disabled = true; btn.textContent = 'Completed'; status.textContent = 'You finished this one.'; }
-      else if (t.readyAt > Date.now()) {
-        btn.disabled = true;
-        const tick = () => {
-          const left = t.readyAt - Date.now();
-          if (left <= 0) { load(); return; }
-          btn.textContent = clock(left); status.textContent = 'Available again after the timer.';
-        };
-        tick(); every(tick, 1000);
-      } else {
-        btn.addEventListener('click', async () => {
-          if (phase === 'wait') return;
-          if (phase === 'claim') {
-            btn.disabled = true;
-            try { const r = await post('earn/task/claim', { id: t.id }); toast(`+${num(r.amount)} GDN added to your wallet`); }
-            catch (e) { toast(e.message, true); }
-            await load();
-            return;
-          }
-          const win = window.open('', '_blank'); // opened now so the browser does not block it
-          btn.disabled = true;
-          try {
-            const r = await post('earn/task/start', { id: t.id });
-            if (win) { win.opener = null; win.location.href = r.url; } else { window.open(r.url, '_blank', 'noopener'); }
-            phase = 'wait';
-            let left = r.seconds;
-            const tick = () => {
-              if (left > 0) { btn.textContent = `Wait ${left}s`; left -= 1; return; }
-              phase = 'claim'; btn.disabled = false; btn.textContent = 'Claim reward'; status.textContent = 'Done? Claim your GDN.';
-              clearInterval(timer);
-            };
-            const timer = every(tick, 1000);
-            tick();
-          } catch (e) { if (win) win.close(); toast(e.message, true); btn.disabled = false; }
-        });
-      }
-      return h('div', { class: 'card' }, h('h3', {}, t.title), t.description ? h('p', { class: 'meta' }, t.description) : null,
-        h('div', { class: 'amount' }, coin(), `+${num(t.reward)}`), foot);
-    }
-
-    function draw(st) {
-      timers.forEach(clearInterval); timers = [];
-      const streakDots = h('div', { class: 'streak' }, `Streak: ${st.daily.streak} ${st.daily.streak === 1 ? 'day' : 'days'}. Claim every day to grow your reward up to ${num(st.daily.maxAmount)} GDN.`);
-      body.replaceChildren(
-        h('div', { class: 'wallet-line' }, 'Your balance', h('strong', {}, coin(), num(st.balance))),
-        h('div', { class: 'cards' },
-          claimCard({ title: 'Daily reward', desc: 'Every 24 hours. Keep your streak alive for a bigger reward.', amountText: `+${num(st.daily.amount)}`, readyAt: st.daily.readyAt, onClaim: () => post('earn/daily'), extra: streakDots }),
-          claimCard({ title: 'Weekly reward', desc: 'Every 7 days.', amountText: `+${num(st.weekly.amount)}`, readyAt: st.weekly.readyAt, onClaim: () => post('earn/weekly') })),
-        h('h2', {}, 'Sponsored tasks'),
-        st.tasks.length
-          ? h('div', { class: 'cards' }, st.tasks.map(taskCard))
-          : h('p', { class: 'empty' }, 'No sponsored tasks right now. Check back soon.'),
-        h('p', { class: 'meta', style: { marginTop: '28px' } }, 'Rewards go to members of the server with a Discord account at least a few days old. One account per person.')
-      );
-    }
-    await load();
-  }
-
-  // ---------- spin ----------
-  async function spin(root) {
-    root.append(h('h1', { class: 'page' }, 'GDN Spin'), h('p', { class: 'sub' }, 'Pay GDN, spin the wheel and win credits, ads, roles and more GDN.'));
-    if (!session.user) { loginPrompt(root, 'Log in with Discord to spin the wheel.'); return; }
-    const body = h('div', {}, loading());
-    root.append(body);
-    let cfg, wallet;
-    try { [cfg, wallet] = await Promise.all([api('spin/config'), api('wallet')]); }
-    catch (e) { body.replaceChildren(h('p', { class: 'empty warn' }, /^\d+$/.test(e.message) ? 'Could not load the spin. Refresh the page.' : e.message)); return; }
-    if (!wallet.inServer) { body.replaceChildren(h('p', { class: 'empty warn' }, 'Join the Discord server first, then come back to spin.')); return; }
-
-    let balance = wallet.balance;
-    let rot = 0;
-    let busy = false;
-    const names = Object.fromEntries(cfg.prizes.map((p) => [p.key, p.name]));
-
-    const SIZE = 520;
-    const canvas = h('canvas', { class: 'wheel', width: SIZE, height: SIZE, 'aria-label': 'Prize wheel', role: 'img' });
-    const ctx = canvas.getContext('2d');
-    const n = cfg.wheel.length;
-    const seg = (Math.PI * 2) / n;
-    const R = SIZE / 2;
-    ctx.translate(R, R);
-    cfg.wheel.forEach((p, i) => {
-      const mid = -Math.PI / 2 + i * seg;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R - 10, mid - seg / 2, mid + seg / 2); ctx.closePath();
-      ctx.fillStyle = p.fill; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#f0d48e'; ctx.stroke();
-      ctx.save(); ctx.rotate(mid); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = p.text; ctx.font = '700 25px system-ui, sans-serif';
-      ctx.fillText(p.label, R - 34, 0, R * 0.62); ctx.restore();
-    });
-    ctx.beginPath(); ctx.arc(0, 0, 46, 0, Math.PI * 2); ctx.fillStyle = '#d9a441'; ctx.fill();
-    ctx.lineWidth = 4; ctx.strokeStyle = '#f0d48e'; ctx.stroke();
-    ctx.fillStyle = '#08231c'; ctx.font = '700 24px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('GDN', 0, 1);
-
-    const balanceEl = h('strong', {}, coin(), num(balance));
-    const result = h('div', { class: 'spin-result', 'aria-live': 'polite' });
-    const buttons = cfg.options.map((o) => h('button', { type: 'button', onclick: () => go(o) }, `${o.count} spin${o.count > 1 ? 's' : ''} · ${num(o.cost)} GDN`));
-    const refresh = () => { balanceEl.replaceChildren(coin(), num(balance)); buttons.forEach((b, i) => { b.disabled = busy || balance < cfg.options[i].cost; }); };
-
-    async function go(o) {
-      if (busy) return;
-      busy = true; refresh(); result.replaceChildren();
-      let r;
-      try { r = await post('spin', { count: o.count }); }
-      catch (e) { toast(e.message, true); busy = false; refresh(); return; }
-      const idx = cfg.wheel.findIndex((p) => p.key === r.best);
-      const segDeg = 360 / n;
-      const want = ((-idx * segDeg + (Math.random() - 0.5) * segDeg * 0.6) % 360 + 360) % 360;
-      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      rot += (((want - (rot % 360)) + 360) % 360) + (reduce ? 0 : 360 * 5);
-      canvas.style.transition = reduce ? 'none' : 'transform 4.2s cubic-bezier(.12,.6,.1,1)';
-      canvas.style.transform = `rotate(${rot}deg)`;
-      setTimeout(() => {
-        balance = r.balance; busy = false; refresh(); showResult(r);
-      }, reduce ? 50 : 4300);
-    }
-
-    function showResult(r) {
-      const counts = {};
-      r.results.forEach((k) => { counts[k] = (counts[k] || 0) + 1; });
-      const order = cfg.prizes.map((p) => p.key).filter((k) => counts[k]);
-      const lines = [h('h3', {}, r.results.length > 1 ? 'Your prizes' : 'You got')];
-      lines.push(h('ul', { class: 'ledger' }, order.map((k) => h('li', {}, h('span', { class: 'label' }, names[k]), h('span', { class: 'val small' }, counts[k] > 1 ? `×${counts[k]}` : '')))));
-      if (r.freeSpins) lines.push(h('p', { class: 'meta' }, `${r.freeSpins} free extra spin${r.freeSpins > 1 ? 's' : ''} from Again.`));
-      if (r.gdnWon) lines.push(h('p', { class: 'good' }, `+${num(r.gdnWon)} GDN were added to your wallet.`));
-      if (r.autoGranted && r.autoGranted.length) lines.push(h('p', { class: 'good' }, `${r.autoGranted.join(', ')} added to you on Discord.`));
-      if (r.claimId) lines.push(h('p', {}, `Prize to collect: open a ticket in Discord and give this Claim ID: `, h('strong', {}, `#${r.claimId}`), r.credits ? ` (${short(r.credits)} credits in total).` : '.'));
-      result.replaceChildren(...lines);
-    }
-
-    refresh();
-    body.replaceChildren(
-      h('div', { class: 'wallet-line' }, 'Your balance', balanceEl),
-      h('div', { class: 'wheel-wrap' }, h('div', { class: 'pointer', 'aria-hidden': 'true' }), canvas),
-      h('div', { class: 'spin-actions' }, ...buttons),
-      result,
-      h('h2', {}, 'Prizes'),
-      h('div', { class: 'chips' }, cfg.prizes.map((p) => h('span', { class: 'tag' }, p.key === 'again' ? 'Again (free extra spin)' : p.name))),
-      h('p', { class: 'meta', style: { marginTop: '14px' } }, 'Credits, ads and Spotify are delivered by staff. Keep your Claim ID and open a ticket on Discord.')
-    );
-  }
-
-  // ---------- transfer (inside the wallet page) ----------
-  function transferCard(wallet, balance) {
-    const card = h('div', { class: 'card wide' }, h('h3', {}, 'Send GDN'));
-    if (!wallet.inServer) { card.append(h('p', { class: 'meta' }, 'Join the Discord server to send GDN.')); return card; }
-    if (!wallet.transferEnabled) { card.append(h('p', { class: 'warn' }, 'Transfers are closed right now by an admin.')); return card; }
-
-    let picked = null;
-    const picks = h('div', { class: 'picks' });
-    const chosen = h('div', { class: 'chosen' });
-    const search = h('input', { type: 'search', placeholder: 'Search a member by name or paste their ID', autocomplete: 'off', 'aria-label': 'Member to send GDN to' });
-    const amount = h('input', { type: 'text', inputMode: 'text', placeholder: 'Amount, e.g. 500, 10k, 2.5m', autocomplete: 'off', 'aria-label': 'Amount' });
-    const send = h('button', { type: 'button', disabled: true }, 'Send');
-    const refresh = () => { send.disabled = !picked; };
-
-    const choose = (m) => {
-      picked = m; picks.replaceChildren();
-      chosen.replaceChildren(avatar(m.avatar, m.name), h('span', {}, `Sending to ${m.name}`), h('button', { type: 'button', class: 'link', onclick: () => { picked = null; chosen.replaceChildren(); refresh(); search.focus(); } }, 'Change'));
-      refresh();
-    };
-    let t;
-    search.addEventListener('input', () => {
-      clearTimeout(t);
-      const q = search.value.trim();
-      if (q.length < 2) { picks.replaceChildren(); return; }
-      t = setTimeout(async () => {
-        try {
-          const list = await api(`members/search?q=${encodeURIComponent(q)}`);
-          picks.replaceChildren(...(list.length ? list.map((m) => h('button', { type: 'button', class: 'pick', onclick: () => choose(m) }, avatar(m.avatar, m.name), m.name)) : [h('p', { class: 'meta' }, 'No member found.')]));
-        } catch (e) { picks.replaceChildren(h('p', { class: 'meta warn' }, e.message)); }
-      }, 300);
-    });
-    send.addEventListener('click', async () => {
-      if (!picked) return;
-      send.disabled = true;
-      try {
-        const r = await post('transfer', { targetId: picked.id, amount: amount.value });
-        toast(`Sent to ${picked.name}. New balance: ${num(r.balance)} GDN`);
-        route();
-      } catch (e) { toast(e.message, true); refresh(); }
-    });
-    card.append(h('p', { class: 'meta' }, `Your balance: ${num(balance)} GDN. The member gets a DM from the bot.`), search, picks, chosen, amount, h('div', { class: 'card-foot' }, send));
-    return card;
-  }
-
   async function me(root) {
     root.append(h('h1', { class: 'page' }, 'My wallet'));
     if (!session.user) {
-      loginPrompt(root, 'Log in with Discord to see your GDN balance, seller level, invites and private stores, and to earn and send GDN. The site only reads your name and avatar.');
+      root.append(h('p', { class: 'sub' }, 'Log in with Discord to see your GDN balance, seller level, invites and private stores. The site only reads your name and avatar.'),
+        session.loginEnabled ? h('a', { class: 'btn', href: '/auth/login' }, 'Log in with Discord') : h('p', { class: 'warn' }, 'Login is not set up yet. The server owner needs to add CLIENT_SECRET to the bot settings.'));
       return;
     }
     const body = h('div', {}, loading());
     root.append(body);
-    let d, w;
-    try { [d, w] = await Promise.all([api('me'), api('wallet')]); } catch { body.replaceChildren(failed('your wallet')); return; }
+    let d;
+    try { d = await api('me'); } catch { body.replaceChildren(failed('your wallet')); return; }
 
     const badges = h('p', {}, ...['seller', 'staff', 'mediator'].filter((r) => d.roles[r]).map((r) => h('span', { class: 'tag on', style: { marginRight: '8px' } }, r[0].toUpperCase() + r.slice(1))));
     const parts = [
       d.inServer ? badges : h('p', { class: 'warn' }, 'You are not in the server yet, so some details are empty.'),
       h('div', { class: 'wallet-hero' }, coin('lg'), h('div', {}, h('div', { class: 'big' }, num(d.coins.balance)), h('div', { class: 'meta' }, d.coins.rank ? `Rank ${d.coins.rank} of ${d.coins.holders} holders` : 'Not ranked yet. Earn GDN to appear on the board.')))
     ];
-
-    parts.push(h('p', { style: { marginTop: '20px' } }, h('a', { class: 'btn', href: '#/earn' }, 'Earn GDN'), ' ', h('a', { class: 'btn ghost', href: '#/spin' }, 'Spin the wheel')));
-    parts.push(transferCard(w, d.coins.balance));
 
     if (d.xp) {
       const bar = h('span', { style: { width: `${Math.round(d.xp.ratio * 100)}%` } });
@@ -513,6 +263,10 @@
         .map(([l, v]) => h('li', {}, h('span', { class: 'label' }, l), h('span', { class: 'val' }, num(v))))),
       inv.nextTier ? h('p', { class: 'meta', style: { marginTop: '12px' } }, `${inv.nextTier.remaining} more valid ${inv.nextTier.remaining === 1 ? 'invite' : 'invites'} to unlock ${inv.nextTier.reward} credits.`) : h('p', { class: 'meta' }, 'You reached the top invite tier.'));
 
+    if (session.actionsEnabled) {
+      parts.push(h('h2', {}, 'Send GDN'), transferForm(d));
+      if (d.site) parts.push(h('p', { class: 'meta', style: { marginTop: '14px' } }, `Earned from site rewards: ${num(d.site.earned)} GDN. `, h('a', { href: '#/rewards' }, 'Claim more')));
+    }
     parts.push(h('h2', {}, 'Private stores'));
     parts.push(d.stores.length ? h('div', {}, d.stores.map((s) => {
       const days = Math.ceil((s.expiresAt - Date.now()) / 86400000);
@@ -522,11 +276,390 @@
     body.replaceChildren(...parts);
   }
 
+
+  // ---------- actions (talk to the bot through the site's API) ----------
+  const cleanups = [];
+  const later = (fn) => cleanups.push(fn);
+  const reduceMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  async function postAct(action, extra = {}) {
+    const res = await fetch('/api/act', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-GDN': '1' },
+      body: JSON.stringify({ action, ...extra })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || 'Something went wrong. Try again.');
+    return body;
+  }
+  const loadMe = (fresh) => api(`me${fresh ? '?fresh=1' : ''}`);
+
+  // The bot applies the action and saves the answer in my record. Wait until it shows up.
+  async function waitFor(id, ms = 45000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try {
+        const m = await loadMe(true);
+        if (m.site?.last?.id === id) return m;
+      } catch { /* keep trying */ }
+    }
+    return null;
+  }
+  async function runAction(action, extra) {
+    const { id } = await postAct(action, extra);
+    return waitFor(id);
+  }
+
+  function inTime(ts) {
+    const m = Math.max(1, Math.ceil((ts - Date.now()) / 60000));
+    if (m < 60) return `${m} minute${m === 1 ? '' : 's'}`;
+    const hrs = Math.ceil(m / 60);
+    return hrs < 48 ? `${hrs} hour${hrs === 1 ? '' : 's'}` : `${Math.ceil(hrs / 24)} days`;
+  }
+
+  function loginPrompt(text) {
+    return h('div', {},
+      h('p', { class: 'sub' }, text),
+      session.loginEnabled ? h('a', { class: 'btn', href: '/auth/login' }, 'Log in with Discord') : h('p', { class: 'warn' }, 'Login is not set up yet.'));
+  }
+
+  // ---------- free GDN page ----------
+  async function rewards(root) {
+    root.append(h('h1', { class: 'page' }, 'Free GDN'),
+      h('p', { class: 'sub' }, 'Claim your daily and weekly reward, watch sponsors and keep your streak going. The bot checks every claim.'));
+    if (!session.user) { root.append(loginPrompt('Log in with Discord to claim free GDN.')); return; }
+    const body = h('div', {}, loading());
+    root.append(body);
+
+    let cfg, me0;
+    try { [cfg, me0] = await Promise.all([api('rewards'), loadMe(true)]); } catch { body.replaceChildren(failed('rewards')); return; }
+    if (!cfg || !session.actionsEnabled) { body.replaceChildren(h('p', { class: 'empty' }, 'Rewards are not switched on yet. Come back soon.')); return; }
+
+    const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+    const setStatus = (text, ok = true) => { status.textContent = text; status.className = `status ${ok ? 'ok' : 'bad'}`; };
+    let busy = false;
+    let active = null; // running sponsor task
+
+    const claim = async (action, extra) => {
+      if (busy) return;
+      busy = true;
+      setStatus('Sent. The bot is checking your claim...');
+      try {
+        const m = await runAction(action, extra);
+        if (!m) setStatus('The bot is slower than usual. Refresh this page in a minute to see your balance.', false);
+        else { const l = m.site.last; setStatus(l.msg, l.ok); me0 = m; }
+      } catch (e) { setStatus(e.message, false); }
+      busy = false; active = null; render();
+    };
+
+    const render = () => {
+      const site = me0.site || {};
+      const d = site.daily || {};
+      const w = site.weekly || {};
+      const sp = site.sponsor || {};
+      const bal = h('p', { class: 'meta' }, coin(), ` Balance: ${num(me0.coins.balance)} GDN`);
+
+      const streak = Math.min(7, d.streak || 0);
+      const pips = h('div', { class: 'pips', role: 'img', 'aria-label': `Streak ${d.streak || 0} days` }, Array.from({ length: 7 }, (_, i) => h('span', { class: `pip ${i < streak ? 'on' : ''}` })));
+      const card = (title, amount, note, extra, available, label, onClick) => h('section', { class: 'card' },
+        h('h2', {}, title), h('p', { class: 'amount' }, coin(), `+${num(amount)}`), extra, h('p', { class: 'meta' }, note),
+        h('button', { type: 'button', disabled: !available || busy, onclick: onClick }, label));
+
+      const dailyCard = card('Daily reward', d.nextAmount || cfg.daily.base,
+        d.available ? `Ready. Streak bonus +${cfg.daily.streakBonus} per day, up to +${cfg.daily.maxBonus}.` : `Come back in ${inTime(d.nextAt)}.`,
+        pips, d.available, d.available ? 'Claim daily' : 'Claimed', () => claim('daily'));
+      const weeklyCard = card('Weekly reward', w.amount || cfg.weekly.amount,
+        w.available ? 'Ready. Once every 7 days.' : `Come back in ${inTime(w.nextAt)}.`,
+        null, w.available, w.available ? 'Claim weekly' : 'Claimed', () => claim('weekly'));
+
+      const sponsorRows = (cfg.sponsors || []).length ? cfg.sponsors.map((spn) => {
+        const isActive = active && active.sid === spn.id;
+        const btn = h('button', { type: 'button', disabled: busy || sp.left <= 0 || Boolean(active && !isActive) });
+        btn.textContent = isActive ? (active.ready ? `Claim +${sp.amount} GDN` : `Wait ${active.left}s`) : 'Start task';
+        if (isActive && !active.ready) btn.disabled = true;
+        btn.addEventListener('click', async () => {
+          if (isActive && active.ready) { claim('sponsor', { token: active.token }); return; }
+          try {
+            const r = await postAct('sponsor_start', { sid: spn.id });
+            active = { sid: spn.id, token: r.token, left: r.minSeconds, ready: false };
+            const timer = setInterval(() => {
+              active.left -= 1;
+              if (active.left <= 0) { active.ready = true; clearInterval(timer); }
+              render();
+            }, 1000);
+            later(() => clearInterval(timer));
+            render();
+          } catch (e) { setStatus(e.message, false); }
+        });
+        return h('div', { class: 'row' },
+          spn.image ? h('img', { class: 'avatar', src: spn.image, alt: '', width: 42, height: 42, loading: 'lazy' }) : null,
+          h('div', { class: 'grow' }, h('div', { class: 'name' }, spn.name), h('div', { class: 'meta' }, spn.text),
+            spn.url ? h('div', { class: 'meta' }, h('a', { href: spn.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open sponsor page')) : null),
+          btn);
+      }) : [h('p', { class: 'empty' }, 'No sponsors right now. Check back later.')];
+
+      const sponsorCard = h('section', { class: 'card wide' },
+        h('h2', {}, 'Sponsor tasks'),
+        h('p', { class: 'meta' }, `Look at a sponsor for ${cfg.sponsor.minSeconds} seconds, then claim +${cfg.sponsor.amount} GDN. ${sp.left} of ${sp.perDay} left today.`),
+        h('div', {}, sponsorRows));
+
+      body.replaceChildren(bal, status, h('div', { class: 'cards' }, dailyCard, weeklyCard), sponsorCard,
+        h('p', { class: 'meta', style: { marginTop: '18px' } },
+          `You need a Discord account older than ${cfg.minAccountDays} days and at least ${cfg.minJoinHours} hours in the server. `,
+          h('a', { href: '#/spin' }, 'Spend your GDN on the wheel')));
+    };
+    render();
+  }
+
+  // ---------- wheel ----------
+  function drawWheel(ctx, size, wheel, angle, hi) {
+    const c = size / 2;
+    const R = size / 2 - 24;
+    const n = wheel.length;
+    const seg = (Math.PI * 2) / n;
+    ctx.clearRect(0, 0, size, size);
+
+    ctx.beginPath(); ctx.arc(c, c, R + 18, 0, Math.PI * 2); ctx.fillStyle = '#c4922f'; ctx.fill();
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      ctx.beginPath(); ctx.arc(c + Math.cos(a) * (R + 9), c + Math.sin(a) * (R + 9), 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = i % 2 ? '#fff7cc' : '#7a5a17'; ctx.fill();
+    }
+
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(angle);
+    wheel.forEach((s, i) => {
+      const a0 = i * seg - Math.PI / 2;
+      const a1 = (i + 1) * seg - Math.PI / 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a1); ctx.closePath();
+      ctx.fillStyle = s.fill; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#081c17'; ctx.stroke();
+      ctx.save();
+      ctx.rotate((i + 0.5) * seg - Math.PI / 2);
+      ctx.fillStyle = s.text; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.font = `bold ${Math.round(s.label.length > 5 ? size * 0.039 : size * 0.052)}px system-ui, sans-serif`;
+      ctx.fillText(s.label, R - 14, 1);
+      ctx.restore();
+    });
+    if (hi != null) {
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, hi * seg - Math.PI / 2, (hi + 1) * seg - Math.PI / 2); ctx.closePath();
+      ctx.lineWidth = 6; ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round'; ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.beginPath(); ctx.arc(c, c, 34, 0, Math.PI * 2); ctx.fillStyle = '#facc15'; ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = '#78350f'; ctx.stroke();
+    ctx.fillStyle = '#451a03'; ctx.font = `bold ${Math.round(size * 0.042)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('GDN', c, c + 1);
+
+    ctx.beginPath(); ctx.moveTo(c - 16, 4); ctx.lineTo(c + 16, 4); ctx.lineTo(c, 44); ctx.closePath();
+    ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#b8862f'; ctx.stroke();
+  }
+
+  async function spin(root) {
+    root.append(h('h1', { class: 'page' }, 'Spin the wheel'),
+      h('p', { class: 'sub' }, 'Pay GDN, spin, and win GDN, credits, ads and roles. Prizes that need staff come with a Claim ID.'));
+    if (!session.user) { root.append(loginPrompt('Log in with Discord to spin.')); }
+    const body = h('div', {}, loading());
+    root.append(body);
+
+    let info, me0 = null;
+    try {
+      info = await api('spin');
+      if (session.user) me0 = await loadMe(true);
+    } catch { body.replaceChildren(failed('the wheel')); return; }
+    if (!info || !session.actionsEnabled) { body.replaceChildren(h('p', { class: 'empty' }, 'The wheel is not switched on yet. Come back soon.')); return; }
+
+    const SIZE = 420;
+    const canvas = h('canvas', { width: SIZE, height: SIZE, class: 'wheel', role: 'img', 'aria-label': 'Prize wheel' });
+    const ctx = canvas.getContext('2d');
+    const anim = { angle: 0, mode: 'idle', hi: null, last: 0, land: null, raf: 0, onDone: null };
+    const draw = () => { if (ctx) drawWheel(ctx, SIZE, info.wheel, anim.angle, anim.hi); };
+    const tick = (now) => {
+      const dt = Math.min(0.05, (now - anim.last) / 1000 || 0.016);
+      anim.last = now;
+      if (anim.mode === 'waiting') anim.angle += 7 * dt;
+      else if (anim.mode === 'landing') {
+        const k = Math.min(1, (now - anim.land.t0) / anim.land.dur);
+        anim.angle = anim.land.from + (anim.land.to - anim.land.from) * (1 - Math.pow(1 - k, 3));
+        if (k >= 1) { anim.mode = 'done'; anim.hi = anim.land.index; }
+      }
+      draw();
+      if (anim.mode === 'waiting' || anim.mode === 'landing') anim.raf = requestAnimationFrame(tick);
+      else if (anim.onDone) { const f = anim.onDone; anim.onDone = null; f(); }
+    };
+    const begin = () => { anim.mode = 'waiting'; anim.hi = null; anim.last = performance.now(); cancelAnimationFrame(anim.raf); anim.raf = requestAnimationFrame(tick); };
+    const land = (index, onDone) => {
+      const seg = (Math.PI * 2) / info.wheel.length;
+      const centre = (index + 0.5) * seg + (Math.random() - 0.5) * seg * 0.5;
+      const base = -centre;
+      const turns = Math.ceil((anim.angle + Math.PI * 6 - base) / (Math.PI * 2));
+      const to = base + turns * Math.PI * 2;
+      anim.onDone = onDone;
+      if (reduceMotion()) { anim.angle = to; anim.hi = index; anim.mode = 'done'; draw(); anim.onDone = null; onDone(); return; }
+      anim.land = { from: anim.angle, to, t0: performance.now(), dur: 3400, index };
+      anim.mode = 'landing';
+    };
+    later(() => { cancelAnimationFrame(anim.raf); anim.mode = 'idle'; anim.onDone = null; });
+
+    const result = h('div', { 'aria-live': 'polite' });
+    const balanceEl = h('p', { class: 'meta' });
+    const optionBox = h('div', { class: 'tabs' });
+    let busy = false;
+
+    const refreshBalance = () => {
+      if (!me0) return;
+      balanceEl.replaceChildren(coin(), ` Balance: ${num(me0.coins.balance)} GDN`);
+      optionBox.replaceChildren(...info.options.map((o) => h('button', {
+        type: 'button', disabled: busy || me0.coins.balance < o.cost,
+        onclick: () => play(o)
+      }, `${o.count} spin${o.count > 1 ? 's' : ''} · ${num(o.cost)} GDN`)));
+    };
+
+    const showResult = (last, m) => {
+      const sp = last.spin;
+      const lines = [h('h2', { style: { marginTop: '0' } }, last.ok ? 'Your result' : 'Spin not done')];
+      if (!last.ok) lines.push(h('p', { class: 'warn' }, last.msg));
+      else {
+        lines.push(h('ul', { class: 'ledger' }, sp.prizes.map((p) => h('li', {}, h('span', { class: 'label' }, p.name), h('span', { class: 'val' }, p.n > 1 ? `×${p.n}` : '')))));
+        if (sp.freeSpins) lines.push(h('p', { class: 'meta' }, `${sp.freeSpins} free extra spin${sp.freeSpins > 1 ? 's' : ''} came from Again.`));
+        if (sp.gdnWon) lines.push(h('p', {}, coin(), ` +${num(sp.gdnWon)} GDN added to your wallet.`));
+        if (sp.claimId) lines.push(h('p', { class: 'status ok' }, `Claim ID #${sp.claimId}. Open a ticket in Discord and show this ID to get your prize.`));
+        if (sp.autoGranted?.length) lines.push(h('p', { class: 'meta' }, `${sp.autoGranted.join(', ')} added automatically.`));
+      }
+      result.replaceChildren(h('div', { class: 'card wide' }, ...lines));
+    };
+
+    async function play(option) {
+      if (busy || !me0) return;
+      busy = true; refreshBalance(); result.replaceChildren();
+      begin();
+      let m = null;
+      try { m = await runAction('spin', { count: option.count }); } catch (e) { m = { error: e.message }; }
+      if (!m || m.error) {
+        anim.mode = 'idle'; draw(); busy = false; refreshBalance();
+        result.replaceChildren(h('p', { class: 'warn' }, m?.error || 'The bot is slower than usual. Refresh in a minute to see your result.'));
+        return;
+      }
+      me0 = m;
+      const last = m.site.last;
+      if (!last.ok) { anim.mode = 'idle'; draw(); busy = false; refreshBalance(); showResult(last, m); return; }
+      const indexes = info.wheel.map((s, i) => (s.key === last.spin.bestKey ? i : -1)).filter((i) => i >= 0);
+      land(indexes[Math.floor(Math.random() * indexes.length)] ?? 0, () => { busy = false; refreshBalance(); showResult(last, m); });
+    }
+
+    const prizeList = h('ul', { class: 'ledger' }, info.prizes.map((p) => h('li', {}, h('span', { class: 'label' }, p.name),
+      p.key === 'again' ? h('span', { class: 'tag', style: { marginLeft: 'auto' } }, 'free spin') : null)));
+    const winners = info.winners.length ? info.winners.map((w) => h('div', { class: 'row' }, w.avatar ? avatar(w.avatar, w.name) : null,
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, w.name), h('div', { class: 'meta' }, w.text)), h('div', { class: 'end' }, h('small', {}, date(w.at)))))
+      : [h('p', { class: 'empty' }, 'No winners yet. Be the first.')];
+
+    body.replaceChildren(
+      h('div', { class: 'wheelbox' },
+        h('div', { class: 'wheelcol' }, canvas),
+        h('div', { class: 'wheelside' }, me0 ? balanceEl : null, me0 ? optionBox : null,
+          me0 ? null : loginPrompt('Log in with Discord to spin.'), result)),
+      h('div', { class: 'cols', style: { marginTop: '32px' } },
+        h('section', {}, h('h2', {}, 'Prizes'), prizeList),
+        h('section', {}, h('h2', {}, 'Recent winners'), winners)));
+    draw();
+    refreshBalance();
+  }
+
+  // ---------- tools ----------
+  async function tools(root) {
+    root.append(h('h1', { class: 'page' }, 'Tax calculator'),
+      h('p', { class: 'sub' }, 'ProBot takes a 5% tax on credit transfers. Enter what the receiver must get and see what you have to send.'));
+    const out = h('div', { 'aria-live': 'polite' });
+    const input = h('input', { class: 'search', type: 'text', inputMode: 'decimal', placeholder: 'Amount, for example 10m, 2.5m, 500k', 'aria-label': 'Amount', autocomplete: 'off' });
+    const calc = () => {
+      const m = input.value.trim().toLowerCase().replace(/[,_\s]/g, '').match(/^(\d+(?:\.\d+)?)([kmbt])?$/);
+      if (!m) { out.replaceChildren(input.value ? h('p', { class: 'warn' }, 'Write a number like 10m or 500k.') : ''); return; }
+      const n = Math.round(parseFloat(m[1]) * ({ k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[m[2]] || 1));
+      if (!(n >= 1) || n > 1e15) { out.replaceChildren(h('p', { class: 'warn' }, 'That amount is out of range.')); return; }
+      const send = Math.floor((n * 20) / 19) + 1;
+      out.replaceChildren(h('ul', { class: 'ledger' },
+        h('li', {}, h('span', { class: 'label' }, 'Receiver gets'), h('span', { class: 'val' }, num(n))),
+        h('li', {}, h('span', { class: 'label' }, 'You send'), h('span', { class: 'val' }, num(send))),
+        h('li', {}, h('span', { class: 'label' }, 'Tax'), h('span', { class: 'val' }, num(send - n)))));
+    };
+    input.addEventListener('input', calc);
+    root.append(input, out);
+  }
+
+  // ---------- welcome pop-up ----------
+  function openDialog(children) {
+    const dlg = h('dialog', { class: 'welcome', 'aria-label': 'Welcome' }, ...children);
+    document.body.append(dlg);
+    dlg.addEventListener('close', () => dlg.remove());
+    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+    return dlg;
+  }
+  async function welcome() {
+    try { if (sessionStorage.getItem('gdn_welcome')) return; sessionStorage.setItem('gdn_welcome', '1'); } catch { /* storage can be blocked */ }
+    if (!session.user) {
+      if (!session.loginEnabled || !session.actionsEnabled) return;
+      const dlg = openDialog([h('h2', {}, 'Free GDN every day'), h('p', { class: 'sub' }, 'Log in with Discord to claim your daily and weekly reward, watch sponsors and spin the wheel.'),
+        h('p', {}, h('a', { class: 'btn', href: '/auth/login' }, 'Log in with Discord'), ' ', h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Later'))]);
+      return;
+    }
+    if (!session.actionsEnabled) return;
+    let me;
+    try { me = await loadMe(false); } catch { return; }
+    const d = me.site?.daily;
+    const w = me.site?.weekly;
+    if (!d?.available && !w?.available) return;
+    const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+    const dlg = openDialog([h('h2', {}, 'Your rewards are ready'), h('p', { class: 'sub' }, 'Claim them now. It takes a few seconds.'), status]);
+    const rows = [];
+    const add = (label, amount, action) => {
+      const btn = h('button', { type: 'button' }, `${label} +${num(amount)} GDN`);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; status.textContent = 'Sent. The bot is checking your claim...'; status.className = 'status ok';
+        try {
+          const m = await runAction(action);
+          const l = m?.site?.last;
+          status.textContent = l ? l.msg : 'The bot is slower than usual. Check My wallet in a minute.';
+          status.className = `status ${l?.ok ? 'ok' : 'bad'}`;
+        } catch (e) { status.textContent = e.message; status.className = 'status bad'; btn.disabled = false; }
+      });
+      rows.push(h('p', {}, btn));
+    };
+    if (d?.available) add('Claim daily', d.nextAmount, 'daily');
+    if (w?.available) add('Claim weekly', w.amount, 'weekly');
+    dlg.append(...rows, h('p', {}, h('a', { href: '#/rewards', onclick: () => dlg.close() }, 'More ways to earn GDN'), ' ', h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Close')));
+  }
+
+  // ---------- wallet: send GDN ----------
+  function transferForm(d) {
+    const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+    const to = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Receiver Discord ID', 'aria-label': 'Receiver Discord ID', autocomplete: 'off' });
+    const amount = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Amount in GDN', 'aria-label': 'Amount', autocomplete: 'off' });
+    const btn = h('button', { type: 'button' }, 'Send GDN');
+    btn.addEventListener('click', async () => {
+      const n = Math.floor(Number(amount.value.replace(/[,\s]/g, '')));
+      if (!/\d{15,25}/.test(to.value) || !(n >= 1)) { status.textContent = 'Check the receiver ID and the amount.'; status.className = 'status bad'; return; }
+      btn.disabled = true; status.textContent = 'Sent. The bot is checking your transfer...'; status.className = 'status ok';
+      try {
+        const m = await runAction('transfer', { to: to.value.trim(), amount: n });
+        const l = m?.site?.last;
+        status.textContent = l ? l.msg : 'The bot is slower than usual. Refresh in a minute to see your balance.';
+        status.className = `status ${l?.ok ? 'ok' : 'bad'}`;
+        if (l?.ok) { amount.value = ''; }
+      } catch (e) { status.textContent = e.message; status.className = 'status bad'; }
+      btn.disabled = false;
+    });
+    return h('div', {}, h('p', { class: 'meta' }, 'Right-click a member in Discord and choose Copy User ID. They must be in the server.'),
+      h('div', { class: 'formrow' }, to, amount, btn), status);
+  }
+
   // ---------- shell ----------
   const PAGES = [
-    ['/', 'Home', home], ['/earn', 'Earn GDN', earn], ['/spin', 'Spin', spin], ['/leaderboards', 'Leaderboards', leaderboards], ['/scammers', 'Scammer list', scammers],
-    ['/team', 'Team', team], ['/store', 'Store prices', store], ['/rules', 'Rules', rules],
-    ['/activity', 'Activity', activity], ['/me', 'My wallet', me]
+    ['/', 'Home', home], ['/rewards', 'Free GDN', rewards], ['/spin', 'Spin', spin], ['/leaderboards', 'Leaderboards', leaderboards],
+    ['/scammers', 'Scammer list', scammers], ['/team', 'Team', team], ['/store', 'Store prices', store], ['/tools', 'Tax calculator', tools],
+    ['/rules', 'Rules', rules], ['/activity', 'Activity', activity], ['/me', 'My wallet', me]
   ];
 
   function drawNav(path) {
@@ -548,7 +681,7 @@
     const page = PAGES.find(([p]) => p === path) || PAGES[0];
     drawNav(page[0]);
     document.title = page[0] === '/' ? `${overview?.name || 'Golden Store'}` : `${page[1]} | ${overview?.name || 'Golden Store'}`;
-    timers.forEach(clearInterval); timers = [];
+    while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
     main.replaceChildren();
     await page[2](main);
     window.scrollTo(0, 0);
@@ -566,6 +699,7 @@
     drawAccount();
     window.addEventListener('hashchange', route);
     route();
+    welcome();
   }
   init();
 })();
