@@ -638,18 +638,43 @@
     const to = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Receiver Discord ID', 'aria-label': 'Receiver Discord ID', autocomplete: 'off' });
     const amount = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Amount in GDN', 'aria-label': 'Amount', autocomplete: 'off' });
     const btn = h('button', { type: 'button' }, 'Send GDN');
-    btn.addEventListener('click', async () => {
-      const n = Math.floor(Number(amount.value.replace(/[,\s]/g, '')));
-      if (!/\d{15,25}/.test(to.value) || !(n >= 1)) { status.textContent = 'Check the receiver ID and the amount.'; status.className = 'status bad'; return; }
-      btn.disabled = true; status.textContent = 'Sent. The bot is checking your transfer...'; status.className = 'status ok';
+    const say = (text, ok) => { status.textContent = text; status.className = `status ${ok ? 'ok' : 'bad'}`; };
+    const send = async (id, n) => {
+      btn.disabled = true; say('Sent. The bot is checking your transfer...', true);
       try {
-        const m = await runAction('transfer', { to: to.value.trim(), amount: n });
+        const m = await runAction('transfer', { to: id, amount: n });
         const l = m?.site?.last;
-        status.textContent = l ? l.msg : 'The bot is slower than usual. Refresh in a minute to see your balance.';
-        status.className = `status ${l?.ok ? 'ok' : 'bad'}`;
-        if (l?.ok) { amount.value = ''; }
-      } catch (e) { status.textContent = e.message; status.className = 'status bad'; }
+        say(l ? l.msg : 'The bot is slower than usual. Check your balance before sending again.', l?.ok);
+        if (l?.ok) { amount.value = ''; to.value = ''; }
+      } catch (e) { say(e.message, false); }
       btn.disabled = false;
+    };
+    btn.addEventListener('click', async () => {
+      const id = to.value.trim();
+      const n = Math.floor(Number(amount.value.replace(/[,\s]/g, '')));
+      if (!/^\d{15,25}$/.test(id) || !(n >= 1)) { say('Check the receiver ID and the amount.', false); return; }
+      if (n > d.coins.balance) { say('You do not have enough GDN.', false); return; }
+      btn.disabled = true; say('Looking for this member...', true);
+      let who;
+      try {
+        const res = await fetch(`/api/user?id=${id}`, { credentials: 'same-origin' });
+        who = await res.json();
+        if (!res.ok) throw new Error(who.error);
+      } catch (e) { say(e.message || 'Could not check this ID. Try again.', false); btn.disabled = false; return; }
+      say('', true);
+      const dlg = openDialog([
+        h('h2', {}, 'Send GDN to this member?'),
+        h('img', { class: 'receiver-avatar', src: who.avatar, alt: '' }),
+        h('p', { class: 'receiver-name' }, who.name),
+        h('p', { class: 'meta' }, `@${who.username}, ID ${who.id}`),
+        h('p', { class: 'receiver-amount' }, coin('lg'), num(n)),
+        h('div', { class: 'dialog-actions' },
+          h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Cancel'),
+          h('button', { type: 'button', onclick: () => { dlg.close('yes'); } }, `Send ${num(n)} GDN`))
+      ]);
+      dlg.setAttribute('aria-label', 'Confirm transfer');
+      dlg.addEventListener('close', () => { if (dlg.returnValue === 'yes') send(who.id, n); else btn.disabled = false; });
+      later(() => { if (dlg.open) dlg.close(); });
     });
     return h('div', {}, h('p', { class: 'meta' }, 'Right-click a member in Discord and choose Copy User ID. They must be in the server.'),
       h('div', { class: 'formrow' }, to, amount, btn), status);

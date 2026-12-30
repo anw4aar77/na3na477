@@ -162,3 +162,53 @@ dialog.welcome h2 { margin: 0 0 8px; font-size: 26px; }
   .nav a { padding: 7px 12px; }
   .brand-icon { width: 36px; height: 36px; }
 }
+
+/* ==== Golden vault theme ==== */
+body { background: radial-gradient(1100px 600px at 85% -10%, rgba(217,164,65,.17), transparent 65%), var(--night) fixed; }
+main { position: relative; animation: enter .25s ease-out; }
+h1.hero, h1.page, .wallet-hero .big, .amount {
+  background: linear-gradient(175deg, #fff6d8 15%, #f0d48e 45%, #c58a24 90%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.amount .coin, .amount img { flex: none; }
+h1.hero { padding-bottom: 8px; }
+h1.hero::after {
+  content: ""; position: absolute; top: 56px; right: 4vw; width: 230px; height: 230px;
+  background: url(/gdn.png) center / contain no-repeat;
+  filter: drop-shadow(0 24px 30px rgba(0,0,0,.55)) drop-shadow(0 0 45px rgba(217,164,65,.45));
+  animation: float 6s ease-in-out infinite;
+}
+.check { padding: 6px; gap: 6px; border-radius: 16px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.check button { border-radius: 11px; }
+button, .btn { background: linear-gradient(180deg, #f6dc95, #d9a441); box-shadow: inset 0 1px 0 #fff6d8, 0 3px 0 #80591a; transition: transform .12s, filter .12s; }
+button:hover, .btn:hover { filter: brightness(1.08); }
+button:active:not(:disabled), .btn:active { transform: translateY(3px); box-shadow: 0 0 0 #80591a; }
+.btn.ghost, .ghostbtn, .tabs button { background: transparent; box-shadow: none; }
+.tabs button[aria-pressed="true"] { background: linear-gradient(180deg, #f6dc95, #d9a441); }
+
+/* server numbers become a board of plaques */
+h2 + .ledger:has(.val) { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; border: 0; }
+h2 + .ledger:has(.val) li { flex-direction: column-reverse; align-items: flex-start; gap: 4px; padding: 18px; border: 1px solid var(--moss); border-radius: 14px; background: linear-gradient(160deg, #12382d, #0b241d); }
+h2 + .ledger:has(.val) .val { margin: 0; font-size: 32px; color: var(--brass-soft); }
+
+.card, .wheelbox .card { background: linear-gradient(160deg, #143d31, #0a211b); box-shadow: 0 14px 34px rgba(0,0,0,.3); border-radius: 18px; }
+.wallet-hero { border: 1px solid var(--brass); border-radius: 20px; padding: 32px; background: url(/pattern.svg), linear-gradient(135deg, #1a4a3b, #081c17 70%); box-shadow: 0 20px 45px rgba(0,0,0,.4), inset 0 0 0 5px rgba(217,164,65,.12); }
+.wheel { filter: drop-shadow(0 0 40px rgba(217,164,65,.35)); }
+
+/* podium for the top three */
+.row:has(.rank.top) { border: 1px solid var(--brass); border-radius: 14px; margin-bottom: 8px; padding: 16px 14px; background: linear-gradient(90deg, rgba(217,164,65,.22), transparent 70%); }
+.row:has(.rank.top) .avatar { width: 52px; height: 52px; border: 2px solid var(--brass-soft); }
+
+/* confirm transfer */
+dialog.welcome { text-align: center; box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 60px rgba(217,164,65,.2); }
+dialog[open].welcome { animation: enter .2s ease-out; }
+.receiver-avatar { width: 96px; height: 96px; border-radius: 50%; border: 3px solid var(--brass); margin-top: 8px; }
+.receiver-name { font: 700 24px var(--serif); margin: 8px 0 0; overflow-wrap: anywhere; }
+.receiver-amount { display: flex; justify-content: center; align-items: center; gap: 10px; font: 700 40px var(--serif); color: var(--brass-soft); margin: 18px 0; }
+.dialog-actions { display: flex; gap: 10px; }
+.dialog-actions button { flex: 1; }
+
+@keyframes enter { from { opacity: 0; transform: translateY(8px); } }
+@keyframes float { 50% { transform: translateY(-14px) rotate(5deg); } }
+@media (max-width: 1150px) { h1.hero::after { display: none; } }
+@media (prefers-reduced-motion: reduce) { main, dialog[open].welcome, h1.hero::after { animation: none; } }
