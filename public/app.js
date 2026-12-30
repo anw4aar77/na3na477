@@ -420,11 +420,11 @@
     const seg = (Math.PI * 2) / n;
     ctx.clearRect(0, 0, size, size);
 
-    ctx.beginPath(); ctx.arc(c, c, R + 18, 0, Math.PI * 2); ctx.fillStyle = '#c98a12'; ctx.fill();
+    ctx.beginPath(); ctx.arc(c, c, R + 18, 0, Math.PI * 2); ctx.fillStyle = '#c4922f'; ctx.fill();
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       ctx.beginPath(); ctx.arc(c + Math.cos(a) * (R + 9), c + Math.sin(a) * (R + 9), 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = i % 2 ? '#fff4b8' : '#3d2604'; ctx.fill();
+      ctx.fillStyle = i % 2 ? '#fff7cc' : '#7a5a17'; ctx.fill();
     }
 
     ctx.save();
@@ -435,7 +435,7 @@
       const a1 = (i + 1) * seg - Math.PI / 2;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a1); ctx.closePath();
       ctx.fillStyle = s.fill; ctx.fill();
-      ctx.lineWidth = 2.5; ctx.strokeStyle = '#120b02'; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#081c17'; ctx.stroke();
       ctx.save();
       ctx.rotate((i + 0.5) * seg - Math.PI / 2);
       ctx.fillStyle = s.text; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -449,13 +449,13 @@
     }
     ctx.restore();
 
-    ctx.beginPath(); ctx.arc(c, c, 34, 0, Math.PI * 2); ctx.fillStyle = '#ffd018'; ctx.fill();
-    ctx.lineWidth = 4; ctx.strokeStyle = '#261400'; ctx.stroke();
-    ctx.fillStyle = '#180d00'; ctx.font = `bold ${Math.round(size * 0.042)}px system-ui, sans-serif`;
+    ctx.beginPath(); ctx.arc(c, c, 34, 0, Math.PI * 2); ctx.fillStyle = '#facc15'; ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = '#78350f'; ctx.stroke();
+    ctx.fillStyle = '#451a03'; ctx.font = `bold ${Math.round(size * 0.042)}px system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('GDN', c, c + 1);
 
     ctx.beginPath(); ctx.moveTo(c - 16, 4); ctx.lineTo(c + 16, 4); ctx.lineTo(c, 44); ctx.closePath();
-    ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#ff9a00'; ctx.stroke();
+    ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#b8862f'; ctx.stroke();
   }
 
   async function spin(root) {
@@ -638,18 +638,43 @@
     const to = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Receiver Discord ID', 'aria-label': 'Receiver Discord ID', autocomplete: 'off' });
     const amount = h('input', { class: 'search', type: 'text', inputMode: 'numeric', placeholder: 'Amount in GDN', 'aria-label': 'Amount', autocomplete: 'off' });
     const btn = h('button', { type: 'button' }, 'Send GDN');
-    btn.addEventListener('click', async () => {
-      const n = Math.floor(Number(amount.value.replace(/[,\s]/g, '')));
-      if (!/\d{15,25}/.test(to.value) || !(n >= 1)) { status.textContent = 'Check the receiver ID and the amount.'; status.className = 'status bad'; return; }
-      btn.disabled = true; status.textContent = 'Sent. The bot is checking your transfer...'; status.className = 'status ok';
+    const say = (text, ok) => { status.textContent = text; status.className = `status ${ok ? 'ok' : 'bad'}`; };
+    const send = async (id, n) => {
+      btn.disabled = true; say('Sent. The bot is checking your transfer...', true);
       try {
-        const m = await runAction('transfer', { to: to.value.trim(), amount: n });
+        const m = await runAction('transfer', { to: id, amount: n });
         const l = m?.site?.last;
-        status.textContent = l ? l.msg : 'The bot is slower than usual. Refresh in a minute to see your balance.';
-        status.className = `status ${l?.ok ? 'ok' : 'bad'}`;
-        if (l?.ok) { amount.value = ''; }
-      } catch (e) { status.textContent = e.message; status.className = 'status bad'; }
+        say(l ? l.msg : 'The bot is slower than usual. Check your balance before sending again.', l?.ok);
+        if (l?.ok) { amount.value = ''; to.value = ''; }
+      } catch (e) { say(e.message, false); }
       btn.disabled = false;
+    };
+    btn.addEventListener('click', async () => {
+      const id = to.value.trim();
+      const n = Math.floor(Number(amount.value.replace(/[,\s]/g, '')));
+      if (!/^\d{15,25}$/.test(id) || !(n >= 1)) { say('Check the receiver ID and the amount.', false); return; }
+      if (n > d.coins.balance) { say('You do not have enough GDN.', false); return; }
+      btn.disabled = true; say('Looking for this member...', true);
+      let who;
+      try {
+        const res = await fetch(`/api/user?id=${id}`, { credentials: 'same-origin' });
+        who = await res.json();
+        if (!res.ok) throw new Error(who.error);
+      } catch (e) { say(e.message || 'Could not check this ID. Try again.', false); btn.disabled = false; return; }
+      say('', true);
+      const dlg = openDialog([
+        h('h2', {}, 'Send GDN to this member?'),
+        h('img', { class: 'receiver-avatar', src: who.avatar, alt: '' }),
+        h('p', { class: 'receiver-name' }, who.name),
+        h('p', { class: 'meta' }, `@${who.username}, ID ${who.id}`),
+        h('p', { class: 'receiver-amount' }, coin('lg'), num(n)),
+        h('div', { class: 'dialog-actions' },
+          h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Cancel'),
+          h('button', { type: 'button', onclick: () => { dlg.close('yes'); } }, `Send ${num(n)} GDN`))
+      ]);
+      dlg.setAttribute('aria-label', 'Confirm transfer');
+      dlg.addEventListener('close', () => { if (dlg.returnValue === 'yes') send(who.id, n); else btn.disabled = false; });
+      later(() => { if (dlg.open) dlg.close(); });
     });
     return h('div', {}, h('p', { class: 'meta' }, 'Right-click a member in Discord and choose Copy User ID. They must be in the server.'),
       h('div', { class: 'formrow' }, to, amount, btn), status);
