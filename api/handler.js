@@ -271,6 +271,30 @@ async function handleAct(req, res) {
     return send(res, 400, { error: 'Unknown action' });
 }
 
+// ---------- receiver lookup (name + avatar before sending GDN) ----------
+async function handleUser(req, res, url) {
+    const session = getSession(req);
+    if (!session) return send(res, 401, { error: 'Login required' });
+    const botToken = process.env.DISCORD_BOT_TOKEN;
+    const guildId = process.env.GUILD_ID;
+    if (!botToken || !guildId) return send(res, 503, { error: 'Receiver check is not set up yet.' });
+    if (tooFast(session.id)) return send(res, 429, { error: 'Slow down a little.' });
+    const id = url.searchParams.get('id') || '';
+    if (!/^\d{15,25}$/.test(id)) return send(res, 400, { error: 'That is not a Discord user ID.' });
+    if (id === session.id) return send(res, 400, { error: 'You cannot send GDN to yourself.' });
+    const r = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${id}`, { headers: { Authorization: `Bot ${botToken}` } });
+    if (r.status === 404) return send(res, 404, { error: 'No member with this ID in the server.' });
+    if (!r.ok) return send(res, 502, { error: 'Could not check this ID. Try again.' });
+    const m = await r.json();
+    if (m.user.bot) return send(res, 400, { error: 'You cannot send GDN to a bot.' });
+    return send(res, 200, {
+        id,
+        name: m.nick || m.user.global_name || m.user.username,
+        username: m.user.username,
+        avatar: m.user.avatar ? `https://cdn.discordapp.com/avatars/${id}/${m.user.avatar}.png?size=128` : 'https://cdn.discordapp.com/embed/avatars/0.png'
+    });
+}
+
 // ---------- entry ----------
 module.exports = async function handler(req, res) {
     try {
@@ -289,6 +313,8 @@ module.exports = async function handler(req, res) {
             const s = getSession(req);
             return send(res, 200, { loginEnabled: LOGIN_ENABLED, actionsEnabled: ACTIONS_ENABLED, user: s ? { id: s.id, name: s.name, avatar: s.avatar } : null });
         }
+
+        if (route === 'user') return await handleUser(req, res, url);
 
         if (!TOKEN || !REPO) return send(res, 503, { error: 'Site is not connected to the data repo yet' });
         let snap = await getSnapshot(false);
