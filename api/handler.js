@@ -360,8 +360,13 @@ async function handleChat(req, res, url) {
             const key = `${session.id}:${channel.id}`;
             if (now - (lastSent.get(key) || 0) < wait) return send(res, 429, { error: `Wait ${wait / 1000} seconds between messages.` });
             lastSent.set(key, now);
-            const name = session.name.replace(/[*_~`|\\<>@#\[\]]/g, '') || 'Member';
-            await discord(`/channels/${channel.id}/messages`, 0, { method: 'POST', body: JSON.stringify({ content: `**${name}** (<@${session.id}>, website):\n${content}`, allowed_mentions: { parse: [] } }) });
+            // A webhook lets the message carry the member's own name and avatar.
+            const hooks = await discord(`/channels/${channel.id}/webhooks`, 0);
+            const hook = hooks.find((w) => w.name === 'GDN Web' && w.token)
+                || await discord(`/channels/${channel.id}/webhooks`, 0, { method: 'POST', body: JSON.stringify({ name: 'GDN Web' }) });
+            const name = (member.nick || session.name).replace(/discord|clyde/gi, '').trim().slice(0, 80) || 'Member';
+            const posted = await discord(`/webhooks/${hook.id}/${hook.token}?wait=true`, 0, { method: 'POST', body: JSON.stringify({ content, username: name, avatar_url: session.avatar, allowed_mentions: { parse: [] } }) });
+            console.log(`web message ${posted.id} in ${channel.id} by ${session.id}`);
             chatCache.delete(`/channels/${channel.id}/messages?limit=40`);
             return send(res, 200, { ok: true });
         }
@@ -377,14 +382,30 @@ async function handleChat(req, res, url) {
         const channel = open(wanted);
         if (!channel) return send(res, 403, { error: 'You cannot see this channel.' });
         const raw = await discord(`/channels/${channel.id}/messages?limit=40`, 3000);
+        const names = (t, m) => String(t)
+            .replace(/<@!?(\d+)>/g, (_, id) => { const u = m.mentions?.find((x) => x.id === id); return `@${u ? u.global_name || u.username : 'member'}`; })
+            .replace(/<@&(\d+)>/g, (_, id) => `@${guild.roles.find((r) => r.id === id)?.name || 'role'}`)
+            .replace(/<#(\d+)>/g, (_, id) => `#${open(id)?.name || 'private-channel'}`);
+        // Bot panels are built from "components", which are separate from the message text.
+        const blocks = (list, m) => (list || []).flatMap((c) => {
+            if (c.type === 10) return [{ t: 'text', text: names(c.content, m) }];
+            if (c.type === 14) return [{ t: 'sep' }];
+            if (c.type === 2) return [{ t: 'button', label: c.label || c.emoji?.name || 'Button', url: c.url || null }];
+            if (c.type === 3) return (c.options || []).map((o) => ({ t: 'button', label: o.label, url: null }));
+            return [...blocks(c.components, m), ...(c.accessory ? blocks([c.accessory], m) : [])];
+        });
         const messages = raw.reverse().map((m) => ({
             id: m.id,
             name: m.author.global_name || m.author.username,
             avatar: m.author.avatar ? `https://cdn.discordapp.com/avatars/${m.author.id}/${m.author.avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png',
             time: m.timestamp,
-            text: [m.content, ...(m.embeds || []).flatMap((e) => [e.title, e.description, ...(e.fields || []).map((x) => `${x.name}: ${x.value}`)])]
-                .filter(Boolean).join('\n')
-                .replace(/<@!?(\d+)>/g, (_, id) => { const u = m.mentions?.find((x) => x.id === id); return `@${u ? u.global_name || u.username : 'member'}`; }),
+            link: `https://discord.com/channels/${guildId}/${channel.id}/${m.id}`,
+            text: names(m.content || '', m),
+            panel: [
+                ...(m.embeds || []).flatMap((e) => [e.title && `**${e.title}**`, e.description, ...(e.fields || []).map((x) => `**${x.name}**\n${x.value}`)])
+                    .filter(Boolean).map((t) => ({ t: 'text', text: names(t, m) })),
+                ...blocks(m.components, m)
+            ],
             files: (m.attachments || []).map((a) => ({ name: a.filename, url: a.url }))
         }));
         return send(res, 200, { canSend: permsFor(guild, member, channel).send, messages });
