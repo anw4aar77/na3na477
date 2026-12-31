@@ -694,47 +694,65 @@
       return p;
     });
   }
-  // Panel choices that have a page on this site open it. The rest open in Discord.
-  const SITE_PAGES = [
-    [/rules/i, '#/rules'], [/tax/i, '#/tools'], [/scammers/i, '#/scammers'], [/top|leader/i, '#/leaderboards'],
-    [/my dones|balance|transfer|wallet/i, '#/me'], [/spin/i, '#/spin']
-  ];
-  function checkUserForm() {
-    const input = h('input', { class: 'search', placeholder: 'Example: 123456789012345678', inputMode: 'numeric', 'aria-label': 'Discord user ID' });
-    const result = h('div', { role: 'status' });
-    const btn = h('button', { type: 'button' }, 'Submit');
-    const check = async () => {
-      const id = input.value.trim();
-      const show = (cls, title, text) => result.replaceChildren(h('div', { class: `verdict ${cls}` }, h('strong', {}, title), text));
-      if (!/^\d{17,20}$/.test(id)) return show('bad', 'That is not a user ID', 'A Discord ID is 17 to 20 digits.');
-      btn.disabled = true;
-      try {
-        const hit = (await api('scammers')).find((x) => x.id === id);
-        if (hit) show('bad', `${hit.name} is on the scammer list`, `Reason: ${hit.reason || 'No reason saved'}. Do not pay this account.`);
-        else show('good', 'Not on the scammer list', 'This does not prove the person is safe. Use a mediator for large deals.');
-      } catch { show('bad', 'Could not check', 'Try again.'); }
-      btn.disabled = false;
+  // Panel clicks go to the bot, which runs them like a click in Discord.
+  async function runPanel(ctx, k, cid, extra) {
+    const wait = openDialog([h('p', { role: 'status' }, 'The bot is working...')]);
+    const call = async (query, options) => {
+      const res = await fetch(`/api/ui${query}`, { credentials: 'same-origin', ...options });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || 'Could not reach the bot.');
+      return data;
     };
-    btn.addEventListener('click', check);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') check(); });
-    const dlg = openDialog([
-      h('h2', {}, 'Check specific user'), h('p', { class: 'meta' }, 'Discord user ID'), input, result,
-      h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Cancel'), btn)
-    ]);
-    dlg.setAttribute('aria-label', 'Check specific user');
-    later(() => { if (dlg.open) dlg.close(); });
+    try {
+      const { id } = await call('', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GDN': '1' }, body: JSON.stringify({ c: ctx.channel, m: ctx.message, k, cid, ...extra }) });
+      let data = { pending: true };
+      for (let n = 0; n < 30 && data.pending; n++) { await new Promise((r) => setTimeout(r, 1200)); data = await call(`?id=${id}`); }
+      if (data.pending) throw new Error('No answer yet. Check the channel before trying again.');
+      wait.close();
+      ctx.done();
+      if (data.modal) showForm(ctx, data.modal);
+      else if (data.replies.length) showReplies(ctx, data.replies);
+    } catch (e) {
+      wait.replaceChildren(h('p', { class: 'status bad' }, e.message), h('button', { type: 'button', onclick: () => wait.close() }, 'Close'));
+    }
   }
-  function panel(m) {
+  function showForm(ctx, modal) {
+    const inputs = modal.fields.map((f) => ({ f, el: h(f.long ? 'textarea' : 'input', { class: 'search', placeholder: f.placeholder, maxLength: f.max, value: f.value, 'aria-label': f.label }) }));
+    const status = h('p', { class: 'status bad', role: 'status' });
+    const submit = () => {
+      if (inputs.some(({ f, el }) => f.required && !el.value.trim())) { status.textContent = 'Fill in every required field.'; return; }
+      dlg.close();
+      runPanel(ctx, 'modal', modal.id, { fields: Object.fromEntries(inputs.map(({ f, el }) => [f.id, el.value])) });
+    };
+    const dlg = openDialog([h('h2', {}, modal.title), ...inputs.map(({ f, el }) => h('label', { class: 'field' }, f.label, el)), status,
+      h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Cancel'), h('button', { type: 'button', onclick: submit }, 'Submit'))]);
+    dlg.setAttribute('aria-label', modal.title);
+  }
+  function showReplies(ctx, replies) {
+    const dlg = openDialog([
+      ...replies.map((r) => h('div', {}, markdown(r.text), panel(r, { ...ctx, message: r.id, close: () => dlg.close() }))),
+      h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Close')
+    ]);
+    dlg.setAttribute('aria-label', 'Bot reply');
+  }
+  function panel(m, ctx) {
     if (!m.panel.length) return null;
+    const act = (k, cid, extra) => { ctx.close?.(); runPanel({ ...ctx, close: null }, k, cid, extra); };
     return h('div', { class: 'panel' }, m.panel.map((b) => {
       if (b.t === 'sep') return h('hr', {});
       if (b.t === 'text') return h('div', {}, markdown(b.text));
-      if (!b.url && /check.*user/i.test(b.label)) return h('button', { type: 'button', class: 'btn', onclick: checkUserForm }, b.label);
-      const page = !b.url && SITE_PAGES.find(([re]) => re.test(b.label));
-      return page ? h('a', { class: 'btn', href: page[1] }, b.label)
-        : h('a', { class: 'btn ghost', href: b.url || m.link, target: '_blank', rel: 'noopener' }, b.url ? b.label : `${b.label} (in Discord)`);
+      if (b.t === 'image') return h('img', { class: 'panel-image', src: b.url, alt: '' });
+      if (b.t === 'select') {
+        const select = h('select', { class: 'search', disabled: b.disabled, 'aria-label': b.placeholder },
+          h('option', { value: '' }, b.placeholder), b.options.map((o) => h('option', { value: o.value }, o.label)));
+        select.addEventListener('change', () => { const v = select.value; select.value = ''; if (v) act('select', b.id, { values: [v] }); });
+        return select;
+      }
+      if (b.url) return h('a', { class: 'btn ghost', href: b.url, target: '_blank', rel: 'noopener' }, b.label);
+      return h('button', { type: 'button', disabled: b.disabled, onclick: () => act('button', b.id) }, b.label);
     }));
   }
+
   async function server(root) {
     root.append(h('h1', { class: 'page' }, 'Server'));
     if (!session.user) { root.append(h('p', { class: 'sub' }, 'Log in with Discord to see your channels.'), h('a', { class: 'btn', href: '/auth/login' }, 'Log in')); return; }
@@ -780,7 +798,7 @@
             const bottom = !seen || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
             seen = key;
             log.replaceChildren(...(d.messages.length ? d.messages.map((m) => h('div', { class: 'msg' }, avatar(m.avatar),
-              h('div', { class: 'grow' }, h('strong', {}, m.name), h('small', {}, ago(Date.parse(m.time))), markdown(m.text), panel(m),
+              h('div', { class: 'grow' }, h('strong', {}, m.name), h('small', {}, ago(Date.parse(m.time))), markdown(m.text), panel(m, { channel: id, message: m.id, done: () => { refresh(); loadChannels(); } }),
                 m.files.map((f) => h('a', { href: f.url, target: '_blank', rel: 'noopener' }, f.name))))) : [h('p', { class: 'empty' }, 'No messages yet.')]));
             if (bottom) log.scrollTop = log.scrollHeight;
           }
@@ -803,6 +821,7 @@
     btn.addEventListener('click', submit);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
 
+    async function loadChannels() {
     try {
       const { channels } = await call('');
       let category = null;
@@ -817,7 +836,10 @@
         } }, `# ${c.name}`);
         side.append(item);
       }
+      side.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(channels[n].id === current)));
     } catch (e) { side.replaceChildren(h('p', { class: 'empty warn' }, e.message)); }
+    }
+    await loadChannels();
   }
 
   // ---------- shell ----------

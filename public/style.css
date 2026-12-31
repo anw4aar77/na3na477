@@ -243,3 +243,10 @@ body.chat-open { overflow: hidden; }
 dialog.welcome { width: min(92vw, 460px); }
 dialog.welcome .search { margin: 0 0 12px; max-width: none; }
 dialog.welcome .verdict { text-align: left; margin: 0 0 12px; }
+
+.panel select.search { display: block; margin: 8px 0 0; }
+.panel-image { display: block; max-width: 100%; border-radius: 10px; margin: 8px 0; }
+dialog.welcome { max-height: 88vh; overflow-y: auto; }
+dialog.welcome .panel { text-align: left; }
+.field { display: block; text-align: left; margin-bottom: 4px; }
+textarea.search { min-height: 90px; resize: vertical; }
