@@ -228,3 +228,9 @@ dialog[open].welcome { animation: enter .2s ease-out; }
 .msg p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg a { display: block; }
 @media (max-width: 700px) { .chat { grid-template-columns: 1fr; height: 80vh; grid-template-rows: 150px minmax(0, 1fr); } }
+
+.panel { border-left: 4px solid var(--brass); background: var(--emerald); border-radius: 10px; padding: 12px 16px; margin: 6px 0; max-width: 560px; }
+.panel hr { border: 0; border-top: 1px solid var(--moss); }
+.panel .btn { margin: 8px 8px 0 0; }
+.msg a.btn { display: inline-block; }
+.md-head { font: 700 20px var(--serif); }

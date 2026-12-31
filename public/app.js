@@ -681,6 +681,31 @@
   }
 
   // ---------- server chat ----------
+  function markdown(text) {
+    return String(text).split('\n').map((line) => {
+      const head = /^#{1,3} /.test(line);
+      const p = h('p', { class: head ? 'md-head' : null });
+      line.replace(/^#{1,3} |^-# /, '').replace(/^[-*] /, '• ').split(/(\*\*[^*]+\*\*|<a?:\w+:\d+>)/).forEach((part) => {
+        const e = part.match(/^<(a?):(\w+):(\d+)>$/);
+        if (e) p.append(h('img', { class: 'coin', src: `https://cdn.discordapp.com/emojis/${e[3]}.${e[1] ? 'gif' : 'png'}?size=48`, alt: `:${e[2]}:` }));
+        else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) p.append(h('strong', {}, part.slice(2, -2)));
+        else p.append(part);
+      });
+      return p;
+    });
+  }
+  // Panel choices that have a page on this site open it. The rest open in Discord.
+  const SITE_PAGES = [[/balance|transfer|wallet/i, '#/me'], [/top|leader/i, '#/leaderboards'], [/spin/i, '#/spin']];
+  function panel(m) {
+    if (!m.panel.length) return null;
+    return h('div', { class: 'panel' }, m.panel.map((b) => {
+      if (b.t === 'sep') return h('hr', {});
+      if (b.t === 'text') return h('div', {}, markdown(b.text));
+      const page = !b.url && SITE_PAGES.find(([re]) => re.test(b.label));
+      return page ? h('a', { class: 'btn', href: page[1] }, b.label)
+        : h('a', { class: 'btn ghost', href: b.url || m.link, target: '_blank', rel: 'noopener' }, b.url ? b.label : `${b.label} (in Discord)`);
+    }));
+  }
   async function server(root) {
     root.append(h('h1', { class: 'page' }, 'Server'));
     if (!session.user) { root.append(h('p', { class: 'sub' }, 'Log in with Discord to see your channels.'), h('a', { class: 'btn', href: '/auth/login' }, 'Log in')); return; }
@@ -709,12 +734,12 @@
           if (!alive || id !== current) return;
           input.disabled = btn.disabled = !d.canSend;
           input.placeholder = d.canSend ? 'Write a message' : 'You can only read this channel';
-          const key = JSON.stringify(d.messages.map((m) => [m.id, m.text]));
+          const key = JSON.stringify(d.messages.map((m) => [m.id, m.text, m.panel]));
           if (key !== seen) {
             const bottom = !seen || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
             seen = key;
             log.replaceChildren(...(d.messages.length ? d.messages.map((m) => h('div', { class: 'msg' }, avatar(m.avatar),
-              h('div', { class: 'grow' }, h('strong', {}, m.name), h('small', {}, ago(Date.parse(m.time))), h('p', {}, m.text),
+              h('div', { class: 'grow' }, h('strong', {}, m.name), h('small', {}, ago(Date.parse(m.time))), markdown(m.text), panel(m),
                 m.files.map((f) => h('a', { href: f.url, target: '_blank', rel: 'noopener' }, f.name))))) : [h('p', { class: 'empty' }, 'No messages yet.')]));
             if (bottom) log.scrollTop = log.scrollHeight;
           }
