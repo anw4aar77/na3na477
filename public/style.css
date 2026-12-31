@@ -234,3 +234,12 @@ dialog[open].welcome { animation: enter .2s ease-out; }
 .panel .btn { margin: 8px 8px 0 0; }
 .msg a.btn { display: inline-block; }
 .md-head { font: 700 20px var(--serif); }
+
+.chathead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.chathead h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.chathead button { flex: none; padding: 6px 12px; }
+.chat.full { position: fixed; inset: 0; z-index: 30; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+body.chat-open { overflow: hidden; }
+dialog.welcome { width: min(92vw, 460px); }
+dialog.welcome .search { margin: 0 0 12px; max-width: none; }
+dialog.welcome .verdict { text-align: left; margin: 0 0 12px; }

@@ -695,12 +695,38 @@
     });
   }
   // Panel choices that have a page on this site open it. The rest open in Discord.
-  const SITE_PAGES = [[/balance|transfer|wallet/i, '#/me'], [/top|leader/i, '#/leaderboards'], [/spin/i, '#/spin']];
+  const SITE_PAGES = [[/balance|transfer|wallet/i, '#/me'], [/top|leader/i, '#/leaderboards'], [/spin/i, '#/spin'], [/scammers/i, '#/scammers']];
+  function checkUserForm() {
+    const input = h('input', { class: 'search', placeholder: 'Example: 123456789012345678', inputMode: 'numeric', 'aria-label': 'Discord user ID' });
+    const result = h('div', { role: 'status' });
+    const btn = h('button', { type: 'button' }, 'Submit');
+    const check = async () => {
+      const id = input.value.trim();
+      const show = (cls, title, text) => result.replaceChildren(h('div', { class: `verdict ${cls}` }, h('strong', {}, title), text));
+      if (!/^\d{17,20}$/.test(id)) return show('bad', 'That is not a user ID', 'A Discord ID is 17 to 20 digits.');
+      btn.disabled = true;
+      try {
+        const hit = (await api('scammers')).find((x) => x.id === id);
+        if (hit) show('bad', `${hit.name} is on the scammer list`, `Reason: ${hit.reason || 'No reason saved'}. Do not pay this account.`);
+        else show('good', 'Not on the scammer list', 'This does not prove the person is safe. Use a mediator for large deals.');
+      } catch { show('bad', 'Could not check', 'Try again.'); }
+      btn.disabled = false;
+    };
+    btn.addEventListener('click', check);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') check(); });
+    const dlg = openDialog([
+      h('h2', {}, 'Check specific user'), h('p', { class: 'meta' }, 'Discord user ID'), input, result,
+      h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'ghostbtn', onclick: () => dlg.close() }, 'Cancel'), btn)
+    ]);
+    dlg.setAttribute('aria-label', 'Check specific user');
+    later(() => { if (dlg.open) dlg.close(); });
+  }
   function panel(m) {
     if (!m.panel.length) return null;
     return h('div', { class: 'panel' }, m.panel.map((b) => {
       if (b.t === 'sep') return h('hr', {});
       if (b.t === 'text') return h('div', {}, markdown(b.text));
+      if (!b.url && /check.*user/i.test(b.label)) return h('button', { type: 'button', class: 'btn', onclick: checkUserForm }, b.label);
       const page = !b.url && SITE_PAGES.find(([re]) => re.test(b.label));
       return page ? h('a', { class: 'btn', href: page[1] }, b.label)
         : h('a', { class: 'btn ghost', href: b.url || m.link, target: '_blank', rel: 'noopener' }, b.url ? b.label : `${b.label} (in Discord)`);
@@ -721,7 +747,19 @@
     const status = h('p', { class: 'status', role: 'status' });
     const input = h('input', { class: 'search', maxLength: 1500, placeholder: 'Write a message', 'aria-label': 'Message', disabled: true });
     const btn = h('button', { type: 'button', disabled: true }, 'Send');
-    root.append(h('div', { class: 'chat' }, side, h('section', { class: 'chatmain' }, title, log, h('div', { class: 'formrow' }, input, btn), status)));
+    const expand = h('button', { type: 'button', class: 'ghostbtn', 'aria-pressed': 'false' }, 'Full screen');
+    const chat = h('div', { class: 'chat' }, side, h('section', { class: 'chatmain' }, h('div', { class: 'chathead' }, title, expand), log, h('div', { class: 'formrow' }, input, btn), status));
+    const setFull = (on) => {
+      chat.classList.toggle('full', on);
+      document.body.classList.toggle('chat-open', on);
+      expand.textContent = on ? 'Exit full screen' : 'Full screen';
+      expand.setAttribute('aria-pressed', String(on));
+    };
+    expand.addEventListener('click', () => setFull(!chat.classList.contains('full')));
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFull(false); };
+    document.addEventListener('keydown', onKey);
+    later(() => { document.removeEventListener('keydown', onKey); document.body.classList.remove('chat-open'); });
+    root.append(chat);
     let current = null; let timer = null; let alive = true; let seen = '';
     later(() => { alive = false; clearTimeout(timer); });
 
