@@ -386,14 +386,6 @@ async function handleChat(req, res, url) {
             .replace(/<@!?(\d+)>/g, (_, id) => { const u = m.mentions?.find((x) => x.id === id); return `@${u ? u.global_name || u.username : 'member'}`; })
             .replace(/<@&(\d+)>/g, (_, id) => `@${guild.roles.find((r) => r.id === id)?.name || 'role'}`)
             .replace(/<#(\d+)>/g, (_, id) => `#${open(id)?.name || 'private-channel'}`);
-        // Bot panels are built from "components", which are separate from the message text.
-        const blocks = (list, m) => (list || []).flatMap((c) => {
-            if (c.type === 10) return [{ t: 'text', text: names(c.content, m) }];
-            if (c.type === 14) return [{ t: 'sep' }];
-            if (c.type === 2) return [{ t: 'button', label: c.label || c.emoji?.name || 'Button', url: c.url || null }];
-            if (c.type === 3) return (c.options || []).map((o) => ({ t: 'button', label: o.label, url: null }));
-            return [...blocks(c.components, m), ...(c.accessory ? blocks([c.accessory], m) : [])];
-        });
         const messages = raw.reverse().map((m) => ({
             id: m.id,
             name: m.author.global_name || m.author.username,
@@ -401,11 +393,7 @@ async function handleChat(req, res, url) {
             time: m.timestamp,
             link: `https://discord.com/channels/${guildId}/${channel.id}/${m.id}`,
             text: names(m.content || '', m),
-            panel: [
-                ...(m.embeds || []).flatMap((e) => [e.title && `**${e.title}**`, e.description, ...(e.fields || []).map((x) => `**${x.name}**\n${x.value}`)])
-                    .filter(Boolean).map((t) => ({ t: 'text', text: names(t, m) })),
-                ...blocks(m.components, m)
-            ],
+            panel: toPanel(m.embeds, m.components, (t) => names(t, m)),
             files: (m.attachments || []).map((a) => ({ name: a.filename, url: a.url }))
         }));
         return send(res, 200, { canSend: permsFor(guild, member, channel).send, messages });
@@ -413,6 +401,81 @@ async function handleChat(req, res, url) {
         if (err.status === 404) return send(res, 403, { error: 'Join the Discord server first.' });
         console.error('chat error:', err.message);
         return send(res, 502, { error: 'Discord did not answer. Try again.' });
+    }
+}
+
+// Turns a bot message (embeds and components) into simple blocks the page can draw.
+function toPanel(embeds, components, names, fileUrl = (u) => u) {
+    const blocks = (list) => (list || []).flatMap((c) => {
+        if (c.type === 10) return [{ t: 'text', text: names(c.content) }];
+        if (c.type === 14) return [{ t: 'sep' }];
+        if (c.type === 12) return (c.items || []).map((x) => ({ t: 'image', url: fileUrl(x.media.url) }));
+        if (c.type === 2) return [{ t: 'button', label: c.label || c.emoji?.name || 'Button', url: c.url || null, id: c.custom_id || null, disabled: Boolean(c.disabled) }];
+        if (c.type === 3) return [{ t: 'select', id: c.custom_id, placeholder: c.placeholder || 'Choose an option', disabled: Boolean(c.disabled), options: (c.options || []).map((o) => ({ label: o.label, value: o.value })) }];
+        return [...blocks(c.components), ...(c.accessory ? blocks([c.accessory]) : [])];
+    });
+    return [
+        ...(embeds || []).flatMap((e) => [
+            ...[e.title && `**${e.title}**`, e.description, ...(e.fields || []).map((x) => `**${x.name}**\n${x.value}`)].filter(Boolean).map((t) => ({ t: 'text', text: names(t) })),
+            ...(e.image?.url ? [{ t: 'image', url: fileUrl(e.image.url) }] : [])
+        ]),
+        ...blocks(components)
+    ];
+}
+
+// ---------- panel clicks: sent to the bot, which answers in the private actions channel ----------
+const uiHits = new Map();
+let actionsChannel = null;
+async function handleUi(req, res, url) {
+    const session = getSession(req);
+    if (!session) return send(res, 401, { error: 'Login required' });
+    if (!process.env.DISCORD_BOT_TOKEN || !WEBHOOK_URL || !SITE_SECRET) return send(res, 503, { error: 'Panels are not set up yet.' });
+    try {
+        if (req.method === 'POST') {
+            const origin = req.headers.origin;
+            if (req.headers['x-gdn'] !== '1' || (origin && new URL(origin).host !== new URL(siteUrl(req)).host)) return send(res, 403, { error: 'Bad request' });
+            const now = Date.now();
+            const hits = (uiHits.get(session.id) || []).filter((t) => now - t < 60000);
+            if (hits.length >= 20) return send(res, 429, { error: 'Slow down a little.' });
+            uiHits.set(session.id, [...hits, now]);
+            const b = await readBody(req);
+            if (!['button', 'select', 'modal'].includes(b.k)) return send(res, 400, { error: 'Bad request' });
+            const id = crypto.randomUUID();
+            const q = { id, t: now, u: session.id, c: String(b.c), m: String(b.m || ''), k: b.k, cid: String(b.cid), values: b.values, fields: b.fields };
+            const body = Buffer.from(JSON.stringify(q)).toString('base64url');
+            const content = `GDNUI1.${body}.${crypto.createHmac('sha256', SITE_SECRET).update(`ui:${body}`).digest('base64url')}`;
+            if (content.length > 2000) return send(res, 400, { error: 'Your text is too long. Make it shorter.' });
+            const r = await fetch(WEBHOOK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, allowed_mentions: { parse: [] } }) });
+            if (!r.ok) throw new Error(`Webhook ${r.status}`);
+            return send(res, 200, { id });
+        }
+        const id = url.searchParams.get('id') || '';
+        actionsChannel = actionsChannel || (await (await fetch(WEBHOOK_URL)).json()).channel_id;
+        const list = await discord(`/channels/${actionsChannel}/messages?limit=30`, 700);
+        const msg = list.find((m) => m.content === `GDNUIR1.${id}` && m.author.bot && !m.webhook_id);
+        if (!msg) return send(res, 200, { pending: true });
+        const data = await (await fetch(msg.attachments.find((a) => a.filename === 'r.json').url)).json();
+        if (data.u !== session.id) return send(res, 403, { error: 'Not yours' });
+        if (data.error) return send(res, 200, { error: data.error });
+        const names = (t) => String(t || '').replace(/<@!?\d+>/g, '@member').replace(/<@&\d+>/g, '@role');
+        const replies = data.replies.map((r) => {
+            const sent = (r.files || []).map((f) => ({ ...f, url: msg.attachments.find((a) => a.filename === f.name.replace(/[^\w.-]/g, '_'))?.url }));
+            const fileUrl = (u) => sent.find((f) => u === `attachment://${f.from}`)?.url || u;
+            const panel = toPanel(r.embeds, r.components, names, fileUrl);
+            for (const f of sent) if (f.url && !panel.some((p) => p.url === f.url)) panel.push({ t: 'image', url: f.url });
+            return { id: r.key, text: names(r.content), panel };
+        });
+        const modal = data.modal && {
+            id: data.modal.custom_id, title: data.modal.title,
+            fields: data.modal.components.map((row) => {
+                const x = row.component || row.components[0];
+                return { id: x.custom_id, label: row.label || x.label, long: x.style === 2, placeholder: x.placeholder || '', required: x.required !== false, value: x.value || '', max: x.max_length || 1000 };
+            })
+        };
+        return send(res, 200, { replies, modal });
+    } catch (err) {
+        console.error('ui error:', err.message);
+        return send(res, 502, { error: 'Could not reach the bot. Try again.' });
     }
 }
 
@@ -434,6 +497,8 @@ module.exports = async function handler(req, res) {
             const s = getSession(req);
             return send(res, 200, { loginEnabled: LOGIN_ENABLED, actionsEnabled: ACTIONS_ENABLED, user: s ? { id: s.id, name: s.name, avatar: s.avatar } : null });
         }
+
+        if (route === 'ui') return await handleUi(req, res, url);
 
         if (route === 'chat') return await handleChat(req, res, url);
 
