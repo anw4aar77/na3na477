@@ -295,6 +295,106 @@ async function handleUser(req, res, url) {
     });
 }
 
+// ---------- server chat (every request is checked against the member's Discord permissions) ----------
+const P = { ADMIN: 1n << 3n, VIEW: 1n << 10n, SEND: 1n << 11n, HISTORY: 1n << 16n };
+const chatCache = new Map();
+const lastSent = new Map();
+const chatHits = new Map();
+async function discord(path, ttl, options = {}) {
+    const hit = chatCache.get(path);
+    if (ttl && hit && Date.now() - hit.t < ttl) return hit.v;
+    const r = await fetch(`https://discord.com/api/v10${path}`, { ...options, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' } });
+    if (!r.ok) throw Object.assign(new Error(`Discord ${r.status}`), { status: r.status });
+    const v = await r.json();
+    if (ttl) chatCache.set(path, { t: Date.now(), v });
+    return v;
+}
+function permsFor(guild, member, channel) {
+    const uid = member.user.id;
+    if (guild.owner_id === uid) return { view: true, send: true };
+    let p = 0n;
+    for (const role of guild.roles) if (role.id === guild.id || member.roles.includes(role.id)) p |= BigInt(role.permissions);
+    if (p & P.ADMIN) return { view: true, send: true };
+    const ow = channel.permission_overwrites || [];
+    const apply = (list) => {
+        let allow = 0n, deny = 0n;
+        for (const o of list) { allow |= BigInt(o.allow); deny |= BigInt(o.deny); }
+        p = (p & ~deny) | allow;
+    };
+    apply(ow.filter((o) => o.id === guild.id));
+    apply(ow.filter((o) => o.id !== guild.id && member.roles.includes(o.id)));
+    apply(ow.filter((o) => o.id === uid));
+    const view = Boolean(p & P.VIEW) && Boolean(p & P.HISTORY);
+    const muted = member.pending || Date.parse(member.communication_disabled_until || 0) > Date.now();
+    return { view, send: view && Boolean(p & P.SEND) && !muted };
+}
+
+async function handleChat(req, res, url) {
+    const session = getSession(req);
+    if (!session) return send(res, 401, { error: 'Log in to see the server.' });
+    const guildId = process.env.GUILD_ID;
+    if (!process.env.DISCORD_BOT_TOKEN || !guildId) return send(res, 503, { error: 'The server chat is not set up yet.' });
+    const now = Date.now();
+    const hits = (chatHits.get(session.id) || []).filter((t) => now - t < 60000);
+    chatHits.set(session.id, [...hits, now]);
+    if (hits.length >= 40) return send(res, 429, { error: 'Slow down a little.' });
+    try {
+        const [guild, channels, member] = await Promise.all([
+            discord(`/guilds/${guildId}`, 30000),
+            discord(`/guilds/${guildId}/channels`, 30000),
+            discord(`/guilds/${guildId}/members/${session.id}`, 15000)
+        ]);
+        const text = channels.filter((c) => (c.type === 0 || c.type === 5) && !c.nsfw);
+        const open = (id) => text.find((c) => c.id === id && permsFor(guild, member, c).view);
+
+        if (req.method === 'POST') {
+            const origin = req.headers.origin;
+            if (req.headers['x-gdn'] !== '1' || (origin && new URL(origin).host !== new URL(siteUrl(req)).host)) return send(res, 403, { error: 'Bad request' });
+            const body = await readBody(req);
+            const channel = open(String(body.channel));
+            if (!channel || !permsFor(guild, member, channel).send) return send(res, 403, { error: 'You cannot write in this channel.' });
+            const content = String(body.content || '').trim();
+            if (!content || content.length > 1500) return send(res, 400, { error: 'Write between 1 and 1500 characters.' });
+            if (/(discord\.gg|discord(app)?\.com\/invite)\//i.test(content)) return send(res, 400, { error: 'Invite links are not allowed.' });
+            const wait = Math.max(3, channel.rate_limit_per_user || 0) * 1000;
+            const key = `${session.id}:${channel.id}`;
+            if (now - (lastSent.get(key) || 0) < wait) return send(res, 429, { error: `Wait ${wait / 1000} seconds between messages.` });
+            lastSent.set(key, now);
+            const name = session.name.replace(/[*_~`|\\<>@#\[\]]/g, '') || 'Member';
+            await discord(`/channels/${channel.id}/messages`, 0, { method: 'POST', body: JSON.stringify({ content: `**${name}** (<@${session.id}>, website):\n${content}`, allowed_mentions: { parse: [] } }) });
+            chatCache.delete(`/channels/${channel.id}/messages?limit=40`);
+            return send(res, 200, { ok: true });
+        }
+
+        const wanted = url.searchParams.get('channel');
+        if (!wanted) {
+            const cats = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, c]));
+            const list = text.filter((c) => permsFor(guild, member, c).view)
+                .sort((a, b) => (cats.get(a.parent_id)?.position ?? -1) - (cats.get(b.parent_id)?.position ?? -1) || a.position - b.position)
+                .map((c) => ({ id: c.id, name: c.name, category: cats.get(c.parent_id)?.name || '' }));
+            return send(res, 200, { channels: list });
+        }
+        const channel = open(wanted);
+        if (!channel) return send(res, 403, { error: 'You cannot see this channel.' });
+        const raw = await discord(`/channels/${channel.id}/messages?limit=40`, 3000);
+        const messages = raw.reverse().map((m) => ({
+            id: m.id,
+            name: m.author.global_name || m.author.username,
+            avatar: m.author.avatar ? `https://cdn.discordapp.com/avatars/${m.author.id}/${m.author.avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png',
+            time: m.timestamp,
+            text: [m.content, ...(m.embeds || []).flatMap((e) => [e.title, e.description, ...(e.fields || []).map((x) => `${x.name}: ${x.value}`)])]
+                .filter(Boolean).join('\n')
+                .replace(/<@!?(\d+)>/g, (_, id) => { const u = m.mentions?.find((x) => x.id === id); return `@${u ? u.global_name || u.username : 'member'}`; }),
+            files: (m.attachments || []).map((a) => ({ name: a.filename, url: a.url }))
+        }));
+        return send(res, 200, { canSend: permsFor(guild, member, channel).send, messages });
+    } catch (err) {
+        if (err.status === 404) return send(res, 403, { error: 'Join the Discord server first.' });
+        console.error('chat error:', err.message);
+        return send(res, 502, { error: 'Discord did not answer. Try again.' });
+    }
+}
+
 // ---------- entry ----------
 module.exports = async function handler(req, res) {
     try {
@@ -313,6 +413,8 @@ module.exports = async function handler(req, res) {
             const s = getSession(req);
             return send(res, 200, { loginEnabled: LOGIN_ENABLED, actionsEnabled: ACTIONS_ENABLED, user: s ? { id: s.id, name: s.name, avatar: s.avatar } : null });
         }
+
+        if (route === 'chat') return await handleChat(req, res, url);
 
         if (route === 'user') return await handleUser(req, res, url);
 
