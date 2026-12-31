@@ -680,9 +680,83 @@
       h('div', { class: 'formrow' }, to, amount, btn), status);
   }
 
+  // ---------- server chat ----------
+  async function server(root) {
+    root.append(h('h1', { class: 'page' }, 'Server'));
+    if (!session.user) { root.append(h('p', { class: 'sub' }, 'Log in with Discord to see your channels.'), h('a', { class: 'btn', href: '/auth/login' }, 'Log in')); return; }
+    const call = async (query, options) => {
+      const res = await fetch(`/api/chat${query}`, { credentials: 'same-origin', ...options });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not reach the server.');
+      return data;
+    };
+    const side = h('nav', { class: 'channels', 'aria-label': 'Channels' }, loading());
+    const title = h('h2', {}, 'Pick a channel');
+    const log = h('div', { class: 'messages' });
+    const status = h('p', { class: 'status', role: 'status' });
+    const input = h('input', { class: 'search', maxLength: 1500, placeholder: 'Write a message', 'aria-label': 'Message', disabled: true });
+    const btn = h('button', { type: 'button', disabled: true }, 'Send');
+    root.append(h('div', { class: 'chat' }, side, h('section', { class: 'chatmain' }, title, log, h('div', { class: 'formrow' }, input, btn), status)));
+    let current = null; let timer = null; let alive = true; let seen = '';
+    later(() => { alive = false; clearTimeout(timer); });
+
+    const refresh = async () => {
+      clearTimeout(timer);
+      const id = current;
+      try {
+        if (!document.hidden) {
+          const d = await call(`?channel=${id}`);
+          if (!alive || id !== current) return;
+          input.disabled = btn.disabled = !d.canSend;
+          input.placeholder = d.canSend ? 'Write a message' : 'You can only read this channel';
+          const key = JSON.stringify(d.messages.map((m) => [m.id, m.text]));
+          if (key !== seen) {
+            const bottom = !seen || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+            seen = key;
+            log.replaceChildren(...(d.messages.length ? d.messages.map((m) => h('div', { class: 'msg' }, avatar(m.avatar),
+              h('div', { class: 'grow' }, h('strong', {}, m.name), h('small', {}, ago(Date.parse(m.time))), h('p', {}, m.text),
+                m.files.map((f) => h('a', { href: f.url, target: '_blank', rel: 'noopener' }, f.name))))) : [h('p', { class: 'empty' }, 'No messages yet.')]));
+            if (bottom) log.scrollTop = log.scrollHeight;
+          }
+          status.textContent = '';
+        }
+      } catch (e) { status.textContent = e.message; status.className = 'status bad'; }
+      if (alive && id === current) timer = setTimeout(refresh, 5000);
+    };
+    const submit = async () => {
+      const content = input.value.trim();
+      if (!content || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await call('', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GDN': '1' }, body: JSON.stringify({ channel: current, content }) });
+        input.value = '';
+        refresh();
+      } catch (e) { status.textContent = e.message; status.className = 'status bad'; }
+      btn.disabled = false;
+    };
+    btn.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
+
+    try {
+      const { channels } = await call('');
+      let category = null;
+      side.replaceChildren();
+      for (const c of channels) {
+        if (c.category !== category) { category = c.category; if (category) side.append(h('h3', {}, category)); }
+        const item = h('button', { type: 'button', onclick: () => {
+          current = c.id; seen = '';
+          side.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === item)));
+          title.textContent = `# ${c.name}`; input.disabled = btn.disabled = true;
+          log.replaceChildren(loading()); refresh();
+        } }, `# ${c.name}`);
+        side.append(item);
+      }
+    } catch (e) { side.replaceChildren(h('p', { class: 'empty warn' }, e.message)); }
+  }
+
   // ---------- shell ----------
   const PAGES = [
-    ['/', 'Home', home], ['/rewards', 'Free GDN', rewards], ['/spin', 'Spin', spin], ['/leaderboards', 'Leaderboards', leaderboards],
+    ['/', 'Home', home], ['/server', 'Server', server], ['/rewards', 'Free GDN', rewards], ['/spin', 'Spin', spin], ['/leaderboards', 'Leaderboards', leaderboards],
     ['/scammers', 'Scammer list', scammers], ['/team', 'Team', team], ['/store', 'Store prices', store], ['/tools', 'Tax calculator', tools],
     ['/rules', 'Rules', rules], ['/activity', 'Activity', activity], ['/me', 'My wallet', me]
   ];

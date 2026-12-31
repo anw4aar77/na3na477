@@ -212,3 +212,19 @@ dialog[open].welcome { animation: enter .2s ease-out; }
 @keyframes float { 50% { transform: translateY(-14px) rotate(5deg); } }
 @media (max-width: 1150px) { h1.hero::after { display: none; } }
 @media (prefers-reduced-motion: reduce) { main, dialog[open].welcome, h1.hero::after { animation: none; } }
+
+/* server chat */
+.chat { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 70vh; margin-top: 18px; border: 1px solid var(--moss); border-radius: 18px; overflow: hidden; background: #081c17; }
+.channels { overflow-y: auto; padding: 12px 8px; background: var(--emerald); }
+.channels h3 { font-size: 13px; color: var(--mute); margin: 14px 8px 4px; }
+.channels button { display: block; width: 100%; text-align: left; background: transparent; box-shadow: none; color: var(--mute); padding: 7px 10px; }
+.channels button:hover, .channels button[aria-pressed="true"] { background: rgba(217,164,65,.15); color: var(--ivory); }
+.chatmain { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px; }
+.chatmain h2 { margin: 0 0 10px; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; }
+.msg { display: flex; gap: 12px; padding: 8px 4px; }
+.msg .grow { min-width: 0; }
+.msg small { color: var(--mute); margin-left: 8px; }
+.msg p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg a { display: block; }
+@media (max-width: 700px) { .chat { grid-template-columns: 1fr; height: 80vh; grid-template-rows: 150px minmax(0, 1fr); } }
