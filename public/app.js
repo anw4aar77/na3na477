@@ -695,7 +695,10 @@
     });
   }
   // Panel choices that have a page on this site open it. The rest open in Discord.
-  const SITE_PAGES = [[/balance|transfer|wallet/i, '#/me'], [/top|leader/i, '#/leaderboards'], [/spin/i, '#/spin'], [/scammers/i, '#/scammers']];
+  const SITE_PAGES = [
+    [/rules/i, '#/rules'], [/tax/i, '#/tools'], [/scammers/i, '#/scammers'], [/top|leader/i, '#/leaderboards'],
+    [/my dones|balance|transfer|wallet/i, '#/me'], [/spin/i, '#/spin']
+  ];
   function checkUserForm() {
     const input = h('input', { class: 'search', placeholder: 'Example: 123456789012345678', inputMode: 'numeric', 'aria-label': 'Discord user ID' });
     const result = h('div', { role: 'status' });
